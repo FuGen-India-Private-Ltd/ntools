@@ -64,6 +64,30 @@ public class MainActivity extends BridgeActivity {
         try {
             handleIntent(getIntent());
         } catch (Exception ignored) {}
+
+        // Global layout listener to instantly broadcast soft keyboard visibility changes to WebView
+        try {
+            final android.view.View decorView = getWindow().getDecorView();
+            decorView.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                private boolean wasOpen = false;
+                @Override
+                public void onGlobalLayout() {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    decorView.getWindowVisibleDisplayFrame(r);
+                    int screenHeight = decorView.getRootView().getHeight();
+                    int keypadHeight = screenHeight - r.bottom;
+                    boolean isNowOpen = keypadHeight > screenHeight * 0.15;
+                    if (isNowOpen != wasOpen) {
+                        wasOpen = isNowOpen;
+                        if (isNowOpen) {
+                            dispatchJsEvent("native-keyboard-show");
+                        } else {
+                            dispatchJsEvent("native-keyboard-hide");
+                        }
+                    }
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     public static android.webkit.PermissionRequest pendingPermissionRequest = null;

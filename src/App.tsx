@@ -397,6 +397,47 @@ export function App() {
     return () => window.removeEventListener('app-toast', handleToast);
   }, []);
 
+  // Global focus listener for instant soft-keyboard state detection
+  useEffect(() => {
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
+      ) {
+        document.body.classList.add('keyboard-open');
+      }
+    };
+
+    let focusOutTimer: any = null;
+    const handleFocusOut = () => {
+      if (focusOutTimer) clearTimeout(focusOutTimer);
+      focusOutTimer = setTimeout(() => {
+        const active = document.activeElement as HTMLElement | null;
+        const isStillInput =
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable ||
+            active.getAttribute('contenteditable') === 'true');
+        if (!isStillInput) {
+          document.body.classList.remove('keyboard-open');
+        }
+      }, 100);
+    };
+
+    window.addEventListener('focusin', handleFocusIn, true);
+    window.addEventListener('focusout', handleFocusOut, true);
+    return () => {
+      if (focusOutTimer) clearTimeout(focusOutTimer);
+      window.removeEventListener('focusin', handleFocusIn, true);
+      window.removeEventListener('focusout', handleFocusOut, true);
+    };
+  }, []);
+
   // --------------------------------------------------------------------------
   // Native Android Alarm Bridge Listener (Unifies Native & Web Popups)
   // --------------------------------------------------------------------------
@@ -616,6 +657,8 @@ export function App() {
         style={{
           background:
             'radial-gradient(circle at 10% 10%, rgba(99, 102, 241, 0.08) 0%, transparent 45%), radial-gradient(circle at 90% 25%, rgba(245, 158, 11, 0.08) 0%, transparent 45%), radial-gradient(circle at 35% 85%, rgba(16, 185, 129, 0.07) 0%, transparent 45%)',
+          contain: 'strict',
+          transform: 'translateZ(0)',
         }}
       />
 

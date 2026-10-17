@@ -208,7 +208,7 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   const continuousAccumulatorRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
 
-  // Keyboard detection
+  // Instant zero-jump keyboard avoidance
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const maxRecordedHeightRef = useRef<number>(
     typeof window !== 'undefined'
@@ -217,25 +217,104 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   );
 
   useEffect(() => {
+    // 1. Synchronous focusin listener: fires on the exact millisecond user taps an input,
+    // BEFORE Android OS begins animating the keyboard or resizing the WebView.
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
+      ) {
+        document.body.classList.add('keyboard-open');
+        setIsKeyboardOpen(true);
+      }
+    };
+
+    let focusOutTimer: any = null;
+    const handleFocusOut = () => {
+      if (focusOutTimer) clearTimeout(focusOutTimer);
+      focusOutTimer = setTimeout(() => {
+        const active = document.activeElement as HTMLElement | null;
+        const isStillInput =
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable ||
+            active.getAttribute('contenteditable') === 'true');
+        if (!isStillInput) {
+          const currentH = window.visualViewport?.height || window.innerHeight;
+          // Only reveal navigator once viewport has actually expanded back to full size
+          if (currentH >= maxRecordedHeightRef.current - 60) {
+            document.body.classList.remove('keyboard-open');
+            setIsKeyboardOpen(false);
+          }
+        }
+      }, 100);
+    };
+
+    // 2. High-precision visualViewport resize listener (Android 11-15 Chrome engine)
     const handleViewport = () => {
       const currentH = window.visualViewport?.height || window.innerHeight;
       if (currentH > maxRecordedHeightRef.current) {
         maxRecordedHeightRef.current = currentH;
       }
       const diff = maxRecordedHeightRef.current - currentH;
-      setIsKeyboardOpen(diff > 160);
+      if (diff > 140) {
+        // Keyboard is up
+        document.body.classList.add('keyboard-open');
+        setIsKeyboardOpen(true);
+      } else if (diff < 60) {
+        // Viewport restored to full screen: keyboard is closed
+        const active = document.activeElement as HTMLElement | null;
+        const isStillInput =
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable);
+        if (!isStillInput) {
+          document.body.classList.remove('keyboard-open');
+          setIsKeyboardOpen(false);
+        }
+      }
     };
 
+    // 3. Native Android bridge events from MainActivity layout observer
+    const onNativeKbdShow = () => {
+      document.body.classList.add('keyboard-open');
+      setIsKeyboardOpen(true);
+    };
+    const onNativeKbdHide = () => {
+      setTimeout(() => {
+        const currentH = window.visualViewport?.height || window.innerHeight;
+        if (currentH >= maxRecordedHeightRef.current - 60) {
+          document.body.classList.remove('keyboard-open');
+          setIsKeyboardOpen(false);
+        }
+      }, 50);
+    };
+
+    window.addEventListener('focusin', handleFocusIn, true);
+    window.addEventListener('focusout', handleFocusOut, true);
     window.addEventListener('resize', handleViewport);
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', handleViewport);
     }
+    window.addEventListener('native-keyboard-show', onNativeKbdShow);
+    window.addEventListener('native-keyboard-hide', onNativeKbdHide);
 
     return () => {
+      if (focusOutTimer) clearTimeout(focusOutTimer);
+      window.removeEventListener('focusin', handleFocusIn, true);
+      window.removeEventListener('focusout', handleFocusOut, true);
       window.removeEventListener('resize', handleViewport);
       if (window.visualViewport) {
         window.visualViewport.removeEventListener('resize', handleViewport);
       }
+      window.removeEventListener('native-keyboard-show', onNativeKbdShow);
+      window.removeEventListener('native-keyboard-hide', onNativeKbdHide);
     };
   }, []);
 
@@ -251,9 +330,10 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
     if (immediate) {
       onSelectModule(modId);
     } else {
+      // While dragging, ONLY commit the heavy page unmount/mount if the finger pauses for 400ms
       pendingCommitTimerRef.current = setTimeout(() => {
         onSelectModule(modId);
-      }, 90);
+      }, 400);
     }
   };
 
@@ -395,15 +475,15 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
 
   return (
     <div
-      className={`arc-navigator-bar fixed bottom-5 sm:bottom-6 left-1/2 -translate-x-1/2 pb-[env(safe-area-inset-bottom,12px)] z-30 select-none touch-none flex flex-col items-center pointer-events-auto transition-all duration-200 ease-out ${
+      className={`arc-navigator-bar fixed bottom-5 sm:bottom-6 left-1/2 -translate-x-1/2 pb-[env(safe-area-inset-bottom,12px)] z-30 select-none touch-none flex flex-col items-center pointer-events-auto ${
         isKeyboardOpen
-          ? 'opacity-0 pointer-events-none translate-y-12'
+          ? 'keyboard-hidden'
           : 'opacity-100 translate-y-0'
       }`}
     >
       {/* Sleek Obsidian Glass Sliding Dock with Multi-Tone Luminous Glass Border */}
       <div
-        className="relative w-[304px] sm:w-[344px] h-[70px] px-3 rounded-[35px] liquid-glass-arc-dock flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-all duration-300"
+        className="relative w-[304px] sm:w-[344px] h-[70px] px-3 rounded-[35px] liquid-glass-arc-dock flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-[border-color,box-shadow] duration-200"
         style={{
           boxShadow: `0 20px 50px -10px rgba(0, 0, 0, 0.85), 0 0 24px -2px ${activeItem.glowHex}40, inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.38), inset 0 -1.5px 1.5px 0 rgba(0, 0, 0, 0.7)`,
           borderColor: `${activeItem.glowHex}40`,
@@ -472,7 +552,7 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
                 className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 border ${
                   isCenter
                     ? `bg-gradient-to-b ${item.accentGrad} text-white border-white/60 dark:border-white/40 shadow-[0_8px_20px_rgba(0,0,0,0.3),inset_0_1.5px_2px_rgba(255,255,255,0.7)]`
-                    : 'bg-white/[0.07] dark:bg-white/[0.08] backdrop-blur-xl text-slate-300 dark:text-slate-300 hover:text-white hover:bg-white/15 border-white/10 shadow-sm'
+                    : 'bg-white/[0.07] dark:bg-white/[0.08] text-slate-300 dark:text-slate-300 hover:text-white hover:bg-white/15 border-white/10 shadow-sm'
                 }`}
               >
                 <Icon
