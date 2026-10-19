@@ -547,14 +547,29 @@
 }
 
 /* Instant Zero-Jump Soft Keyboard Avoidance */
+body:has(input:focus) .arc-navigator-bar,
+body:has(textarea:focus) .arc-navigator-bar,
+body:has([contenteditable]:focus) .arc-navigator-bar,
+body:has([contenteditable="true"]:focus) .arc-navigator-bar,
 body.keyboard-open .arc-navigator-bar,
 .arc-navigator-bar.keyboard-hidden {
   display: none !important;
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
-  transform: translate3d(-50%, 150px, 0) !important;
+  transform: translate3d(-50%, 200px, 0) !important;
   transition: none !important;
+}
+
+/* Instant CSS engine avoidance when viewport height shrinks in portrait mode */
+@media (max-height: 520px) and (orientation: portrait) {
+  .arc-navigator-bar {
+    display: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    transition: none !important;
+  }
 }
 
 .arc-navigator-bar {

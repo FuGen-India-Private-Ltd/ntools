@@ -399,6 +399,19 @@ export function App() {
 
   // Global focus listener for instant soft-keyboard state detection
   useEffect(() => {
+    const handleGlobalTouchStart = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
+      ) {
+        document.body.classList.add('keyboard-open');
+      }
+    };
+
     const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -429,10 +442,12 @@ export function App() {
       }, 100);
     };
 
+    window.addEventListener('touchstart', handleGlobalTouchStart, { capture: true, passive: true });
     window.addEventListener('focusin', handleFocusIn, true);
     window.addEventListener('focusout', handleFocusOut, true);
     return () => {
       if (focusOutTimer) clearTimeout(focusOutTimer);
+      window.removeEventListener('touchstart', handleGlobalTouchStart, { capture: true });
       window.removeEventListener('focusin', handleFocusIn, true);
       window.removeEventListener('focusout', handleFocusOut, true);
     };

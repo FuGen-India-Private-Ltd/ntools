@@ -168,11 +168,11 @@ interface CircularArcNavigatorProps {
   lang: 'en' | 'kn';
 }
 
-// Spacing between icons and scrub sensitivity distance (balanced for smooth, non-jerky scrubbing)
+// Spacing between icons and scrub sensitivity distance (calibrated for calm, buttery 120 FPS transitions)
 const ITEM_WIDTH = 56;
-const FIRST_SLIDE_THRESHOLD_PX = 34; // Distance to trigger initial tab transition on a single slide/swipe
-const CONTINUOUS_STEP_PX = 54;        // Additional distance required per subsequent tab during held continuous sliding
-const MIN_CONTINUOUS_STEP_INTERVAL_MS = 190; // Minimum elapsed time between tab switches during continuous sliding ("smoothness, not fastness")
+const FIRST_SLIDE_THRESHOLD_PX = 32; // Distance to trigger initial tab transition on a single slide/swipe
+const CONTINUOUS_STEP_PX = 60;        // Additional distance required per subsequent tab during held continuous sliding
+const MIN_CONTINUOUS_STEP_INTERVAL_MS = 240; // Calm, buttery pacing between continuous tab changes ("smoothness, not fastness")
 
 export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   activeModule,
@@ -217,8 +217,22 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   );
 
   useEffect(() => {
-    // 1. Synchronous focusin listener: fires on the exact millisecond user taps an input,
-    // BEFORE Android OS begins animating the keyboard or resizing the WebView.
+    // 0. Synchronous touchstart capture listener on inputs: fires BEFORE keyboard or layout begins
+    const handleGlobalTouchStart = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.getAttribute('contenteditable') === 'true')
+      ) {
+        document.body.classList.add('keyboard-open');
+        setIsKeyboardOpen(true);
+      }
+    };
+
+    // 1. Synchronous focusin listener: fires on the exact millisecond user taps an input
     const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -296,6 +310,7 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
       }, 50);
     };
 
+    window.addEventListener('touchstart', handleGlobalTouchStart, { capture: true, passive: true });
     window.addEventListener('focusin', handleFocusIn, true);
     window.addEventListener('focusout', handleFocusOut, true);
     window.addEventListener('resize', handleViewport);
@@ -307,6 +322,7 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
 
     return () => {
       if (focusOutTimer) clearTimeout(focusOutTimer);
+      window.removeEventListener('touchstart', handleGlobalTouchStart, { capture: true });
       window.removeEventListener('focusin', handleFocusIn, true);
       window.removeEventListener('focusout', handleFocusOut, true);
       window.removeEventListener('resize', handleViewport);
@@ -483,10 +499,10 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
     >
       {/* Sleek Obsidian Glass Sliding Dock with Multi-Tone Luminous Glass Border */}
       <div
-        className="relative w-[304px] sm:w-[344px] h-[70px] px-3 rounded-[35px] liquid-glass-arc-dock flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-[border-color,box-shadow] duration-200"
+        className="relative w-[304px] sm:w-[344px] h-[70px] px-3 rounded-[35px] liquid-glass-arc-dock flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-[border-color,box-shadow] duration-300"
         style={{
-          boxShadow: `0 20px 50px -10px rgba(0, 0, 0, 0.85), 0 0 24px -2px ${activeItem.glowHex}40, inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.38), inset 0 -1.5px 1.5px 0 rgba(0, 0, 0, 0.7)`,
-          borderColor: `${activeItem.glowHex}40`,
+          boxShadow: `0 24px 60px -10px rgba(0, 0, 0, 0.95), 0 0 32px -2px ${activeItem.glowHex}55, inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.50), inset 0 -2px 2px 0 rgba(0, 0, 0, 0.90)`,
+          borderColor: `${activeItem.glowHex}70`,
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -494,13 +510,13 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
         onPointerCancel={handlePointerUp}
       >
         {/* Precision Specular Top Rim Catch */}
-        <div className="absolute top-0 left-6 right-6 h-[1.5px] bg-gradient-to-r from-transparent via-white/60 to-transparent pointer-events-none rounded-full z-30" />
+        <div className="absolute top-0 left-6 right-6 h-[1.5px] bg-gradient-to-r from-transparent via-white/65 to-transparent pointer-events-none rounded-full z-30" />
 
         {/* Precision Sub-Bevel Reflection */}
-        <div className="absolute top-[1.5px] left-12 right-12 h-[1px] bg-gradient-to-r from-transparent via-white/20 to-transparent pointer-events-none rounded-full z-30" />
+        <div className="absolute top-[1.5px] left-12 right-12 h-[1px] bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none rounded-full z-30" />
 
         {/* Precision Bottom Shadow Edge */}
-        <div className="absolute bottom-0 left-8 right-8 h-[1px] bg-gradient-to-r from-transparent via-black/50 to-transparent pointer-events-none rounded-full z-30" />
+        <div className="absolute bottom-0 left-8 right-8 h-[1px] bg-gradient-to-r from-transparent via-black/60 to-transparent pointer-events-none rounded-full z-30" />
         {/* 1:1 Smooth Continuous Sliding Carousel */}
         {ARC_ITEMS.map((item, i) => {
           const Icon = item.icon;
@@ -514,19 +530,19 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
           const distPx = diff * ITEM_WIDTH + dragOffsetPx;
           const absDist = Math.abs(distPx);
           const isVisible = absDist <= 145;
-          const isCenter = absDist < ITEM_WIDTH * 0.45;
 
-          const scale = isCenter
-            ? 1.15
-            : Math.max(0.68, 1.15 - (absDist / 140) * 0.42);
-          const opacity = !isVisible
-            ? 0
-            : isCenter
-            ? 1
-            : Math.max(0.35, 1 - Math.pow(absDist / 140, 1.3));
+          // Pure continuous trigonometric curves: ZERO piecewise discontinuities
+          const progress = Math.min(1, absDist / 140);
+          const cosFactor = Math.cos((progress * Math.PI) / 2);
+          const scale = 0.70 + 0.45 * cosFactor;
+          const opacity = isVisible ? Math.max(0.28, Math.pow(cosFactor, 1.3)) : 0;
 
           // Gentle optical elevation arc curve
-          const y = Math.pow(distPx / 110, 2) * 4;
+          const y = Math.pow(distPx / 115, 2) * 3.5;
+
+          // Smooth continuous center blending factor
+          const centerFactor = Math.max(0, 1 - absDist / 36);
+          const isCenter = absDist < ITEM_WIDTH * 0.45;
 
           return (
             <button
@@ -541,31 +557,54 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
                 opacity,
                 pointerEvents: isVisible ? 'auto' : 'none',
                 zIndex: isCenter ? 20 : isVisible ? 10 : 0,
+                willChange: 'transform, opacity',
                 transition: isDragging
                   ? 'none'
-                  : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
+                  : 'transform 0.38s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.28s ease-out',
               }}
               className="absolute top-1 flex flex-col items-center gap-1 select-none active:scale-95 cursor-pointer"
               title={label}
             >
               <div
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 border ${
-                  isCenter
-                    ? `bg-gradient-to-b ${item.accentGrad} text-white border-white/60 dark:border-white/40 shadow-[0_8px_20px_rgba(0,0,0,0.3),inset_0_1.5px_2px_rgba(255,255,255,0.7)]`
-                    : 'bg-white/[0.07] dark:bg-white/[0.08] text-slate-300 dark:text-slate-300 hover:text-white hover:bg-white/15 border-white/10 shadow-sm'
-                }`}
+                className="relative w-11 h-11 rounded-2xl flex items-center justify-center overflow-hidden border shadow-sm"
+                style={{
+                  borderColor: isCenter ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.12)',
+                  boxShadow: isCenter
+                    ? `0 8px 24px -2px ${item.glowHex}60, inset 0 1.5px 2px rgba(255, 255, 255, 0.7)`
+                    : 'none',
+                }}
               >
-                <Icon
-                  className={`w-5 h-5 transition-transform duration-200 ${
-                    isCenter ? 'scale-110 stroke-[2.4]' : 'scale-90 stroke-[2]'
-                  }`}
+                {/* Idle glass background */}
+                <div
+                  className="absolute inset-0 bg-white/[0.08] dark:bg-white/[0.09]"
+                  style={{ opacity: 1 - centerFactor }}
                 />
+
+                {/* Active vibrant gradient background (smoothly cross-faded by centerFactor) */}
+                <div
+                  className={`absolute inset-0 bg-gradient-to-b ${item.accentGrad}`}
+                  style={{ opacity: centerFactor }}
+                />
+
+                {/* Icon with smooth optical scale */}
+                <div
+                  className="relative z-10 w-5 h-5 flex items-center justify-center transition-transform duration-100"
+                  style={{
+                    transform: `scale(${0.90 + 0.22 * centerFactor})`,
+                    color: centerFactor > 0.4 ? '#ffffff' : '#cbd5e1',
+                  }}
+                >
+                  <Icon className="w-5 h-5 stroke-[2.2]" />
+                </div>
               </div>
 
+              {/* Label with smooth opacity fade */}
               <div
-                className={`flex items-center justify-center transition-opacity duration-200 ${
-                  isCenter ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
+                className="flex items-center justify-center"
+                style={{
+                  opacity: Math.max(0, 1 - absDist / 28),
+                  pointerEvents: isCenter ? 'auto' : 'none',
+                }}
               >
                 <span className="text-[10.5px] font-black tracking-tight text-white drop-shadow-sm whitespace-nowrap">
                   {label}

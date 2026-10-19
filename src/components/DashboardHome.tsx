@@ -328,88 +328,17 @@ export const DashboardHome = React.memo(function DashboardHome({
 
   const dragRafRef = useRef<number | null>(null);
 
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    if (isReordering) return;
-    const touch = e.touches[0];
-    if (touch) {
-      touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
-    }
-    isLongPressTriggeredRef.current = false;
-    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-
-    longPressTimerRef.current = setTimeout(() => {
-      isLongPressTriggeredRef.current = true;
-      setIsReordering(true);
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try { navigator.vibrate([40, 30, 40]); } catch {}
-      }
-    }, 450);
-  }, [isReordering]);
-
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (isReordering || !touchStartPosRef.current) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
-    const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
-    if (dx > 8 || dy > 8) {
-      clearLongPress();
-    }
-  }, [isReordering, clearLongPress]);
-
-  const handleTouchEnd = useCallback(() => {
-    clearLongPress();
-  }, [clearLongPress]);
-
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if (isReordering || e.button !== 0) return;
-    touchStartPosRef.current = { x: e.clientX, y: e.clientY };
-    isLongPressTriggeredRef.current = false;
-
-    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = setTimeout(() => {
-      isLongPressTriggeredRef.current = true;
-      setIsReordering(true);
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try { navigator.vibrate(35); } catch {}
-      }
-    }, 450);
-  }, [isReordering]);
-
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (isReordering || !touchStartPosRef.current) return;
-    const dx = Math.abs(e.clientX - touchStartPosRef.current.x);
-    const dy = Math.abs(e.clientY - touchStartPosRef.current.y);
-    if (dx > 8 || dy > 8) {
-      clearLongPress();
-    }
-  }, [isReordering, clearLongPress]);
-
-  const handleMouseUp = useCallback(() => {
-    clearLongPress();
-  }, [clearLongPress]);
-
-  const handleCardClick = useCallback((toolId: AppModule) => {
-    if (isLongPressTriggeredRef.current) {
-      isLongPressTriggeredRef.current = false;
-      return;
-    }
-    if (isReordering) return;
-    onNavigate(toolId);
-  }, [isReordering, onNavigate]);
-
-  // High-performance RAF-throttled touch drag-and-drop while in reordering mode
   const handleReorderTouchStart = useCallback((toolId: AppModule) => {
-    if (!isReordering) return;
     setDraggedId(toolId);
     touchDragTargetRef.current = toolId;
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      try { navigator.vibrate(25); } catch {}
+      try { navigator.vibrate(20); } catch {}
     }
-  }, [isReordering]);
+  }, []);
 
   const handleReorderTouchMove = useCallback((e: React.TouchEvent) => {
-    if (!isReordering || !draggedId) return;
+    const activeDragId = draggedId || touchDragTargetRef.current;
+    if (!activeDragId) return;
     const touch = e.touches[0];
     if (!touch) return;
     const clientX = touch.clientX;
@@ -426,7 +355,7 @@ export const DashboardHome = React.memo(function DashboardHome({
       if (targetId && targetId !== touchDragTargetRef.current) {
         touchDragTargetRef.current = targetId;
         setToolOrder((prev) => {
-          const fromIdx = prev.indexOf(draggedId);
+          const fromIdx = prev.indexOf(activeDragId);
           const toIdx = prev.indexOf(targetId);
           if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
             const next = [...prev];
@@ -444,7 +373,7 @@ export const DashboardHome = React.memo(function DashboardHome({
         });
       }
     });
-  }, [isReordering, draggedId]);
+  }, [draggedId]);
 
   const handleReorderTouchEnd = useCallback(() => {
     if (dragRafRef.current) {
@@ -454,6 +383,112 @@ export const DashboardHome = React.memo(function DashboardHome({
     setDraggedId(null);
     touchDragTargetRef.current = null;
   }, []);
+
+  const handleTouchStart = useCallback((toolId: AppModule, e: React.TouchEvent) => {
+    if (isReordering) {
+      handleReorderTouchStart(toolId);
+      return;
+    }
+    const touch = e.touches[0];
+    if (touch) {
+      touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+    isLongPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+
+    longPressTimerRef.current = setTimeout(() => {
+      isLongPressTriggeredRef.current = true;
+      setIsReordering(true);
+      setDraggedId(toolId);
+      touchDragTargetRef.current = toolId;
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate([40, 25, 40]); } catch {}
+      }
+    }, 400);
+  }, [isReordering, handleReorderTouchStart]);
+
+  const handleTouchMove = useCallback((toolId: AppModule, e: React.TouchEvent) => {
+    if (isReordering || isLongPressTriggeredRef.current) {
+      handleReorderTouchMove(e);
+      return;
+    }
+    if (!touchStartPosRef.current) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+    const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+    if (dx > 8 || dy > 8) {
+      clearLongPress();
+    }
+  }, [isReordering, clearLongPress, handleReorderTouchMove]);
+
+  const handleTouchEnd = useCallback(() => {
+    clearLongPress();
+    handleReorderTouchEnd();
+  }, [clearLongPress, handleReorderTouchEnd]);
+
+  const handleMouseDown = useCallback((toolId: AppModule, e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    if (isReordering) {
+      setDraggedId(toolId);
+      touchDragTargetRef.current = toolId;
+      return;
+    }
+    touchStartPosRef.current = { x: e.clientX, y: e.clientY };
+    isLongPressTriggeredRef.current = false;
+
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      isLongPressTriggeredRef.current = true;
+      setIsReordering(true);
+      setDraggedId(toolId);
+      touchDragTargetRef.current = toolId;
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate(35); } catch {}
+      }
+    }, 400);
+  }, [isReordering]);
+
+  const handleMouseMove = useCallback((toolId: AppModule, e: React.MouseEvent) => {
+    if (isReordering && (draggedId || touchDragTargetRef.current)) {
+      const activeDragId = draggedId || touchDragTargetRef.current;
+      if (!activeDragId) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const cardEl = el?.closest('[data-tool-id]') as HTMLElement | null;
+      if (cardEl) {
+        const targetId = cardEl.getAttribute('data-tool-id') as AppModule | null;
+        if (targetId && targetId !== activeDragId) {
+          const fromIdx = toolOrder.indexOf(activeDragId);
+          const toIdx = toolOrder.indexOf(targetId);
+          if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
+            moveTool(fromIdx, toIdx);
+            touchDragTargetRef.current = targetId;
+          }
+        }
+      }
+      return;
+    }
+    if (!touchStartPosRef.current) return;
+    const dx = Math.abs(e.clientX - touchStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - touchStartPosRef.current.y);
+    if (dx > 8 || dy > 8) {
+      clearLongPress();
+    }
+  }, [isReordering, draggedId, toolOrder, moveTool, clearLongPress]);
+
+  const handleMouseUp = useCallback(() => {
+    clearLongPress();
+    handleReorderTouchEnd();
+  }, [clearLongPress, handleReorderTouchEnd]);
+
+  const handleCardClick = useCallback((toolId: AppModule) => {
+    if (isLongPressTriggeredRef.current) {
+      isLongPressTriggeredRef.current = false;
+      return;
+    }
+    if (isReordering) return;
+    onNavigate(toolId);
+  }, [isReordering, onNavigate]);
 
   // HTML5 Drag and Drop handlers
   const handleDragStart = useCallback((toolId: AppModule, e: React.DragEvent) => {
@@ -657,19 +692,22 @@ export const DashboardHome = React.memo(function DashboardHome({
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(tool.id, e)}
               onDragEnd={handleDragEnd}
-              onTouchStart={isReordering ? undefined : handleTouchStart}
-              onTouchMove={isReordering ? undefined : handleTouchMove}
-              onTouchEnd={isReordering ? undefined : handleTouchEnd}
-              onMouseDown={isReordering ? undefined : handleMouseDown}
-              onMouseMove={isReordering ? undefined : handleMouseMove}
-              onMouseUp={isReordering ? undefined : handleMouseUp}
+              onTouchStart={(e) => handleTouchStart(tool.id, e)}
+              onTouchMove={(e) => handleTouchMove(tool.id, e)}
+              onTouchEnd={handleTouchEnd}
+              onTouchCancel={handleTouchEnd}
+              onMouseDown={(e) => handleMouseDown(tool.id, e)}
+              onMouseMove={(e) => handleMouseMove(tool.id, e)}
+              onMouseUp={handleMouseUp}
               onClick={() => handleCardClick(tool.id)}
               style={{ touchAction: isReordering ? 'none' : 'pan-y' }}
-              className={`group select-none rounded-2xl sm:rounded-3xl p-3 sm:p-4 liquid-glass-card liquid-specular transition-transform duration-100 transition-colors duration-100 transform-gpu flex flex-col justify-between min-h-[92px] sm:min-h-[105px] relative ${
+              className={`group select-none rounded-2xl sm:rounded-3xl p-3 sm:p-4 liquid-glass-card liquid-specular transition-all duration-200 transform-gpu flex flex-col justify-between min-h-[92px] sm:min-h-[105px] relative ${
                 isReordering
-                  ? 'cursor-grab active:cursor-grabbing border-amber-500/40 bg-amber-500/[0.04] ring-1 ring-amber-500/30 shadow-md'
+                  ? isCurrentlyDragged
+                    ? 'scale-105 shadow-2xl ring-2 ring-amber-400 bg-amber-500/10 z-20 cursor-grabbing'
+                    : 'cursor-grab border-amber-500/40 bg-amber-500/[0.04] ring-1 ring-amber-500/30 shadow-md hover:scale-[1.02]'
                   : `cursor-pointer ${tool.borderColor} shadow-sm sm:hover:shadow-xl ${tool.glowColor} sm:hover:-translate-y-0.5 active:scale-[0.97]`
-              } ${isCurrentlyDragged ? 'opacity-40 scale-95 ring-2 ring-amber-500' : ''}`}
+              }`}
             >
               {/* Card Header: Icon + Normal Arrow or Reordering Controls */}
               <div className="flex items-center justify-between w-full">
