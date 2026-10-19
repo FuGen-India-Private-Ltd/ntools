@@ -79,7 +79,7 @@ public class BootReceiver extends BroadcastReceiver {
                             cancelIntent.setPackage(context.getPackageName());
                             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                            PendingIntent cancelPI = PendingIntent.getBroadcast(context, Math.abs(id.hashCode()), cancelIntent, flags);
+                            PendingIntent cancelPI = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
                             alarmManager.cancel(cancelPI);
                         } catch (Exception ignored) {}
                         continue;
@@ -168,12 +168,12 @@ public class BootReceiver extends BroadcastReceiver {
                         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
 
-                        PendingIntent pi = PendingIntent.getBroadcast(context, Math.abs(id.hashCode()), alarmIntent, flags);
+                        PendingIntent pi = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, alarmIntent, flags);
 
                         Intent showIntent = new Intent(context, MainActivity.class);
                         showIntent.putExtra("route", "clock");
                         showIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        PendingIntent showPI = PendingIntent.getActivity(context, Math.abs((id + "_show").hashCode()), showIntent, flags);
+                        PendingIntent showPI = PendingIntent.getActivity(context, (id + "_show").hashCode() & 0x7FFFFFFF, showIntent, flags);
 
                         try {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -233,7 +233,7 @@ public class BootReceiver extends BroadcastReceiver {
                                 cancelIntent.setPackage(context.getPackageName());
                                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                                PendingIntent cancelPI = PendingIntent.getBroadcast(context, Math.abs(oldId.hashCode()), cancelIntent, flags);
+                                PendingIntent cancelPI = PendingIntent.getBroadcast(context, oldId.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
                                 alarmManager.cancel(cancelPI);
                             } catch (Exception ignored) {}
                         }
@@ -303,7 +303,7 @@ public class BootReceiver extends BroadcastReceiver {
             openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-            int openReq = Math.abs(("upcoming_open_" + alarmId).hashCode());
+            int openReq = ("upcoming_open_" + alarmId).hashCode() & 0x7FFFFFFF;
             PendingIntent openPI = PendingIntent.getActivity(context, openReq, openIntent, flags);
 
             Intent dismissIntent = new Intent(context, AlarmReceiver.class);
@@ -312,7 +312,7 @@ public class BootReceiver extends BroadcastReceiver {
             dismissIntent.setPackage(context.getPackageName());
             dismissIntent.putExtra("alarmId", alarmId);
             dismissIntent.putExtra("triggerAt", triggerAt);
-            int dismissReq = Math.abs(("upcoming_dismiss_" + alarmId).hashCode());
+            int dismissReq = ("upcoming_dismiss_" + alarmId).hashCode() & 0x7FFFFFFF;
             PendingIntent dismissPI = PendingIntent.getBroadcast(context, dismissReq, dismissIntent, flags);
 
             boolean hasLabel = (label != null && !label.trim().isEmpty() && !label.equalsIgnoreCase("Alarm"));

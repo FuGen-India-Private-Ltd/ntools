@@ -60,4 +60,49 @@ describe('Calculator Engine & Operator Chaining', () => {
     expect(evaluateMathExpression('(5+5').result).toBe('10');
     expect(evaluateMathExpression('((2+3)×4').result).toBe('20');
   });
+
+  it('handles implicit multiplication across brackets, constants, and functions', () => {
+    expect(evaluateMathExpression('2(3)').result).toBe('6');
+    expect(evaluateMathExpression('(2)(3)').result).toBe('6');
+    expect(evaluateMathExpression('2(3+4)').result).toBe('14');
+    expect(evaluateMathExpression('(2+3)(4+1)').result).toBe('25');
+    expect(evaluateMathExpression('5sin(90)').result).toBe('5');
+    expect(evaluateMathExpression('2√(16)').result).toBe('8');
+    expect(evaluateMathExpression('3π').result).toBeCloseTo(3 * Math.PI, 6);
+  });
+
+  it('handles power associativity and nested powers correctly', () => {
+    expect(evaluateMathExpression('2^3').result).toBe('8');
+    // Right associative: 2^(3^2) = 2^9 = 512
+    expect(evaluateMathExpression('2^3^2').result).toBe('512');
+    expect(evaluateMathExpression('(2+3)^2').result).toBe('25');
+    expect(evaluateMathExpression('2^-1').result).toBe('0.5');
+  });
+
+  it('handles factorial inside expressions and postfix syntax', () => {
+    expect(evaluateMathExpression('5!').result).toBe('120');
+    expect(evaluateMathExpression('5!+10').result).toBe('130');
+    expect(evaluateMathExpression('(2+3)!').result).toBe('120');
+    expect(evaluateMathExpression('3!×2').result).toBe('12');
+  });
+
+  it('handles standard calculator percentage semantics', () => {
+    expect(evaluateMathExpression('50%').result).toBe('0.5');
+    expect(evaluateMathExpression('200×10%').result).toBe('20');
+    expect(evaluateMathExpression('100÷10%').result).toBe('1000');
+  });
+
+  it('eliminates IEEE-754 precision artifacts', () => {
+    expect(evaluateMathExpression('0.1+0.2').result).toBe('0.3');
+    expect(evaluateMathExpression('1-0.9').result).toBe('0.1');
+    expect(evaluateMathExpression('0.7+0.1').result).toBe('0.8');
+  });
+
+  it('calculates exact degree trigonometry without floating point noise', () => {
+    expect(evaluateMathExpression('cos(90)').result).toBe('0');
+    expect(evaluateMathExpression('sin(180)').result).toBe('0');
+    expect(evaluateMathExpression('tan(45)').result).toBe('1');
+    expect(evaluateMathExpression('cos(0)').result).toBe('1');
+  });
 });
+

@@ -263,13 +263,6 @@ public class AlarmReceiver extends BroadcastReceiver {
             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
             Intent.FLAG_ACTIVITY_SINGLE_TOP
         );
-        overlayIntent.putExtra("alarmSound", alarmSound);
-        overlayIntent.setFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK |
-            Intent.FLAG_ACTIVITY_CLEAR_TOP |
-            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
-        );
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -283,8 +276,8 @@ public class AlarmReceiver extends BroadcastReceiver {
 
         // 4. Directly post High-Priority Full-Screen Notification from Receiver
         try {
-            int dismissReqCode = Math.abs(("ring_dismiss_" + alarmId).hashCode());
-            int snoozeReqCode = Math.abs(("ring_snooze_" + alarmId).hashCode());
+            int dismissReqCode = ("ring_dismiss_" + alarmId).hashCode() & 0x7FFFFFFF;
+            int snoozeReqCode = ("ring_snooze_" + alarmId).hashCode() & 0x7FFFFFFF;
 
             Intent dismissIntent = new Intent(context, AlarmReceiver.class);
             dismissIntent.setAction(AlarmReceiver.ACTION_DISMISS_ALARM);
@@ -342,21 +335,20 @@ public class AlarmReceiver extends BroadcastReceiver {
             e.printStackTrace();
         }
 
-        // 7. CRITICAL: Reschedule next occurrence with AlarmManager immediately!
-        // This ensures the system status bar alarm icon stays visible for the next cycle
-        // and repeating alarms remain active even if the user does not open the app.
+        // 7. CRITICAL: Disable one-time alarm so it does not reschedule for tomorrow, then reschedule recurring alarms
         try {
+            disableOneTimeAlarm(context, alarmId);
             BootReceiver.rescheduleAllClockAlarms(context);
         } catch (Exception e) {
             e.printStackTrace();
         }
 
-        // 8. Safely finish goAsync PendingResult after 5 seconds to guarantee process foreground state during transition
+        // 8. Safely finish goAsync PendingResult after 10 seconds to guarantee process foreground state during transition
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             try {
                 pendingResult.finish();
             } catch (Exception ignored) {}
-        }, 5000L);
+        }, 10000L);
     }
 
     private void handleDismissUpcomingAlarm(Context context, String alarmId, long triggerAt) {
@@ -476,13 +468,13 @@ public class AlarmReceiver extends BroadcastReceiver {
 
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                PendingIntent pi = PendingIntent.getBroadcast(context, Math.abs((alarmId + "_snooze").hashCode()), snoozeIntent, flags);
+                PendingIntent pi = PendingIntent.getBroadcast(context, (alarmId + "_snooze").hashCode() & 0x7FFFFFFF, snoozeIntent, flags);
 
                 long triggerAt = System.currentTimeMillis() + (10 * 60 * 1000); // 10 minutes
 
                 Intent showIntent = new Intent(context, MainActivity.class);
                 showIntent.putExtra("route", "clock");
-                PendingIntent showPI = PendingIntent.getActivity(context, Math.abs((alarmId + "_snooze_show").hashCode()), showIntent, flags);
+                PendingIntent showPI = PendingIntent.getActivity(context, (alarmId + "_snooze_show").hashCode() & 0x7FFFFFFF, showIntent, flags);
 
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

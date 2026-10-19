@@ -92,22 +92,24 @@ export function SmartCalculatorTab() {
   };
 
   const handleBackspace = () => {
-    setExpression((prev) => prev.slice(0, -1));
+    setExpression((prev) => {
+      if (!prev) return '';
+      const match = prev.match(/(sin\(|cos\(|tan\(|asin\(|acos\(|atan\(|sqrt\(|cbrt\(|ln\(|log\(|√\()$/);
+      if (match) {
+        return prev.slice(0, -match[0].length);
+      }
+      return prev.slice(0, -1);
+    });
     setJustCalculated(false);
   };
 
   const handlePercentage = () => {
-    if (!expression) return;
-    try {
-      const num = parseFloat(result !== '0' ? result : expression);
-      if (!isNaN(num)) {
-        const pct = (num / 100).toString();
-        setResult(pct);
-        setExpression(pct);
-        setJustCalculated(true);
-      }
-    } catch {
-      triggerErrorShake();
+    if (!expression && (!result || result === '0' || result === 'Error')) return;
+    if (justCalculated) {
+      setExpression((result !== 'Error' ? result : '0') + '%');
+      setJustCalculated(false);
+    } else {
+      setExpression((prev) => prev + '%');
     }
   };
 
@@ -169,14 +171,11 @@ export function SmartCalculatorTab() {
   };
 
   const handleFactorial = () => {
-    const num = parseFloat(result !== '0' && result !== 'Error' ? result : expression);
-    if (!isNaN(num)) {
-      const fact = calculateFactorial(num);
-      setResult(fact.toString());
-      setExpression(`${num}!`);
-      setJustCalculated(true);
-    } else {
-      triggerErrorShake();
+    if (justCalculated) {
+      setExpression((result !== 'Error' ? result : '0') + '!');
+      setJustCalculated(false);
+    } else if (expression) {
+      setExpression((prev) => prev + '!');
     }
   };
 
@@ -375,76 +374,114 @@ export function SmartCalculatorTab() {
       <div className="flex-1 flex flex-col justify-between gap-1 min-h-0">
         {/* Optional Scientific Grid */}
         {isScientific && (
-          <div className="grid grid-cols-5 gap-1 text-xs font-semibold shrink-0 mb-1">
+          <div className="grid grid-cols-5 gap-1 text-[11px] sm:text-xs font-semibold shrink-0 mb-1">
             <button
               type="button"
               onClick={() => setIsRadians(!isRadians)}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               {isRadians ? 'RAD' : 'DEG'}
             </button>
             <button
               type="button"
               onClick={() => handleInput('sin(')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               sin
             </button>
             <button
               type="button"
               onClick={() => handleInput('cos(')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               cos
             </button>
             <button
               type="button"
               onClick={() => handleInput('tan(')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               tan
             </button>
             <button
               type="button"
+              onClick={() => handleInput('π')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+            >
+              π
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleInput('ln(')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+            >
+              ln
+            </button>
+            <button
+              type="button"
+              onClick={() => handleInput('log(')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+            >
+              log
+            </button>
+            <button
+              type="button"
               onClick={() => handleInput('√(')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               √
             </button>
             <button
               type="button"
               onClick={() => handleInput('^')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               xʸ
             </button>
             <button
               type="button"
+              onClick={() => handleInput('e')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+            >
+              e
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleInput('(')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               (
             </button>
             <button
               type="button"
               onClick={() => handleInput(')')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               )
             </button>
             <button
               type="button"
-              onClick={() => handleInput('π')}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              onClick={() => handleInput('abs(')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              π
+              |x|
             </button>
             <button
               type="button"
               onClick={handleFactorial}
-              className="py-1.5 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
               n!
+            </button>
+            <button
+              type="button"
+              onClick={() => handleInput('^(-1)')}
+              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              title="Reciprocal 1/x"
+            >
+              1/x
             </button>
           </div>
         )}

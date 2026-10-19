@@ -32,8 +32,8 @@ public class AlarmService extends Service {
 
     public static final String ACTION_START_ALARM = "com.unicodeascii.converter.ACTION_START_ALARM";
     public static final String ACTION_STOP_ALARM = "com.unicodeascii.converter.ACTION_STOP_ALARM";
-    public static final String ALARM_CHANNEL_ID = "ntools_ringing_alarms_v2";
-    public static final String MISSED_ALARM_CHANNEL_ID = "ntools_missed_alarms_v2";
+    public static final String ALARM_CHANNEL_ID = "ntools_ringing_alarms_v3";
+    public static final String MISSED_ALARM_CHANNEL_ID = "ntools_missed_alarms_v3";
     public static final int NOTIFICATION_ID = 1001;
     public static final int MISSED_NOTIFICATION_ID = 1002;
 
@@ -128,9 +128,6 @@ public class AlarmService extends Service {
 
     private void startAlarmExecution() {
         isAlarmRinging = true;
-
-        // Release bridge WakeLock from AlarmReceiver now that AlarmService has started
-        AlarmReceiver.releaseWakeLock();
 
         // 1. Acquire CPU WakeLock for up to 15 minutes while alarm is ringing
         try {
@@ -230,9 +227,6 @@ public class AlarmService extends Service {
             } catch (Exception ignored) {}
         }
 
-        // Silence the receiver failover playback now that AlarmService has successfully taken over
-        AlarmReceiver.stopReceiverPlayback();
-
         // 6. Active MediaSession for Android 14 FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK compliance
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             try {
@@ -252,6 +246,10 @@ public class AlarmService extends Service {
 
         // 9. Start Repeating Vibration
         startVibration();
+
+        // Now that Foreground Service audio and wake lock are guaranteed running, safely release receiver bridge
+        AlarmReceiver.stopReceiverPlayback();
+        AlarmReceiver.releaseWakeLock();
 
         // 10. Launch Overlay Activity from Foreground Service
         try {
@@ -488,6 +486,7 @@ public class AlarmService extends Service {
             // Delete legacy channel if present to clear any stale silenced preferences
             try {
                 nm.deleteNotificationChannel("ntools_ringing_alarms");
+                nm.deleteNotificationChannel("ntools_ringing_alarms_v2");
             } catch (Exception ignored) {}
 
             CharSequence name = "Active Ringing Alarms";

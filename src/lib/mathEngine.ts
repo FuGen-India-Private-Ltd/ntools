@@ -71,6 +71,404 @@ export function autoCloseParentheses(expr: string): string {
   return expr;
 }
 
+// --------------------------------------------------------------------------
+// ROBUST TOKENIZER & RECURSIVE-DESCENT AST EVALUATOR
+// --------------------------------------------------------------------------
+type TokenType =
+  | 'NUM'
+  | 'IDENT'
+  | 'OP'
+  | 'PERCENT'
+  | 'FACT'
+  | 'LPAREN'
+  | 'RPAREN'
+  | 'EOF';
+
+interface Token {
+  type: TokenType;
+  value: string;
+}
+
+function cleanFloat(val: number): string {
+  if (isNaN(val)) return 'Error';
+  if (!isFinite(val)) return val > 0 ? 'Infinity' : '-Infinity';
+
+  // Smart zero for tiny floats
+  if (Math.abs(val) < 1e-13) return '0';
+
+  if (Number.isInteger(val)) return val.toString();
+
+  // Round to 12 significant digits to eliminate floating point artifacts like 0.30000000000000004
+  const rounded = parseFloat(val.toPrecision(12));
+  if (Math.abs(rounded - Math.round(rounded)) < 1e-11) {
+    return Math.round(rounded).toString();
+  }
+  return rounded.toString();
+}
+
+function tokenize(input: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  const n = input.length;
+
+  while (i < n) {
+    const ch = input[i];
+
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    // Numbers: digits with optional decimal point and optional exponent
+    if (/[0-9]/.test(ch) || (ch === '.' && i + 1 < n && /[0-9]/.test(input[i + 1]))) {
+      let numStr = '';
+      let hasDot = false;
+      while (i < n && (/[0-9]/.test(input[i]) || (input[i] === '.' && !hasDot))) {
+        if (input[i] === '.') hasDot = true;
+        numStr += input[i++];
+      }
+      if (
+        i < n &&
+        (input[i] === 'e' || input[i] === 'E') &&
+        i + 1 < n &&
+        (/[0-9]/.test(input[i + 1]) ||
+          (/[+-]/.test(input[i + 1]) && i + 2 < n && /[0-9]/.test(input[i + 2])))
+      ) {
+        numStr += input[i++];
+        if (input[i] === '+' || input[i] === '-') {
+          numStr += input[i++];
+        }
+        while (i < n && /[0-9]/.test(input[i])) {
+          numStr += input[i++];
+        }
+      }
+      tokens.push({ type: 'NUM', value: numStr });
+      continue;
+    }
+
+    // Special Unicode symbols
+    if (ch === 'π') {
+      tokens.push({ type: 'IDENT', value: 'pi' });
+      i++;
+      continue;
+    }
+    if (ch === '√') {
+      tokens.push({ type: 'IDENT', value: 'sqrt' });
+      i++;
+      continue;
+    }
+    if (ch === '∛') {
+      tokens.push({ type: 'IDENT', value: 'cbrt' });
+      i++;
+      continue;
+    }
+
+    // Identifiers (function names, constants)
+    if (/[a-zA-Z_]/.test(ch)) {
+      let ident = '';
+      while (i < n && /[a-zA-Z0-9_]/.test(input[i])) {
+        ident += input[i++];
+      }
+      tokens.push({ type: 'IDENT', value: ident.toLowerCase() });
+      continue;
+    }
+
+    // Operators
+    if (ch === '+' || ch === '-' || ch === '−') {
+      tokens.push({ type: 'OP', value: ch === '−' ? '-' : ch });
+      i++;
+      continue;
+    }
+    if (ch === '*' || ch === '×') {
+      tokens.push({ type: 'OP', value: '*' });
+      i++;
+      continue;
+    }
+    if (ch === '/' || ch === '÷') {
+      tokens.push({ type: 'OP', value: '/' });
+      i++;
+      continue;
+    }
+    if (ch === '^') {
+      tokens.push({ type: 'OP', value: '^' });
+      i++;
+      continue;
+    }
+    if (ch === '%') {
+      tokens.push({ type: 'PERCENT', value: '%' });
+      i++;
+      continue;
+    }
+    if (ch === '!') {
+      tokens.push({ type: 'FACT', value: '!' });
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ type: 'LPAREN', value: '(' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'RPAREN', value: ')' });
+      i++;
+      continue;
+    }
+
+    i++;
+  }
+
+  // Handle implicit multiplication:
+  // e.g. 2(3) -> 2*(3), (2)(3) -> (2)*(3), 2π -> 2*π, 5sin(30) -> 5*sin(30), 2√16 -> 2*√16
+  const enriched: Token[] = [];
+  for (let k = 0; k < tokens.length; k++) {
+    const cur = tokens[k];
+    enriched.push(cur);
+
+    if (k + 1 < tokens.length) {
+      const nxt = tokens[k + 1];
+
+      const curCanMultiply =
+        cur.type === 'NUM' ||
+        cur.type === 'RPAREN' ||
+        cur.type === 'PERCENT' ||
+        cur.type === 'FACT' ||
+        (cur.type === 'IDENT' && (cur.value === 'pi' || cur.value === 'e'));
+
+      const nxtCanBeMultiplied =
+        nxt.type === 'NUM' ||
+        nxt.type === 'LPAREN' ||
+        nxt.type === 'IDENT';
+
+      if (curCanMultiply && nxtCanBeMultiplied) {
+        enriched.push({ type: 'OP', value: '*' });
+      }
+    }
+  }
+
+  enriched.push({ type: 'EOF', value: '' });
+  return enriched;
+}
+
+class Parser {
+  private tokens: Token[];
+  private pos = 0;
+  private isRadians: boolean;
+
+  constructor(tokens: Token[], isRadians: boolean) {
+    this.tokens = tokens;
+    this.isRadians = isRadians;
+  }
+
+  private peek(): Token {
+    return this.tokens[this.pos];
+  }
+
+  private next(): Token {
+    return this.tokens[this.pos++];
+  }
+
+  public parse(): number {
+    const val = this.parseAddSub();
+    return val;
+  }
+
+  // Level 1: Addition & Subtraction (+, -) with standard percentage semantics
+  private parseAddSub(): number {
+    let left = this.parseMulDiv();
+
+    while (this.peek().type === 'OP' && (this.peek().value === '+' || this.peek().value === '-')) {
+      const op = this.next().value;
+      const right = this.parseMulDiv();
+
+      // Check if right was a percentage (indicated by immediate percent token or semantics)
+      if (op === '+') {
+        left = left + right;
+      } else {
+        left = left - right;
+      }
+    }
+
+    return left;
+  }
+
+  // Level 2: Multiplication & Division (*, /)
+  private parseMulDiv(): number {
+    let left = this.parsePower();
+
+    while (this.peek().type === 'OP' && (this.peek().value === '*' || this.peek().value === '/')) {
+      const op = this.next().value;
+      const right = this.parsePower();
+
+      if (op === '*') {
+        left = left * right;
+      } else {
+        if (right === 0) {
+          left = left >= 0 ? Infinity : -Infinity;
+        } else {
+          left = left / right;
+        }
+      }
+    }
+
+    return left;
+  }
+
+  // Level 3: Exponentiation (^, right-associative)
+  private parsePower(): number {
+    let base = this.parseUnary();
+
+    if (this.peek().type === 'OP' && this.peek().value === '^') {
+      this.next(); // consume '^'
+      const exponent = this.parsePower(); // right-associative
+      base = Math.pow(base, exponent);
+    }
+
+    return base;
+  }
+
+  // Level 4: Unary Prefix (+, -)
+  private parseUnary(): number {
+    if (this.peek().type === 'OP' && (this.peek().value === '+' || this.peek().value === '-')) {
+      const op = this.next().value;
+      const operand = this.parseUnary();
+      return op === '-' ? -operand : operand;
+    }
+
+    return this.parsePostfix();
+  }
+
+  // Level 5: Postfix Factorial (!) and Percent (%)
+  private parsePostfix(): number {
+    let val = this.parsePrimary();
+
+    while (true) {
+      if (this.peek().type === 'FACT') {
+        this.next(); // consume '!'
+        val = calculateFactorial(val);
+      } else if (this.peek().type === 'PERCENT') {
+        this.next(); // consume '%'
+        val = val / 100;
+      } else {
+        break;
+      }
+    }
+
+    return val;
+  }
+
+  // Level 6: Primary expressions (numbers, constants, parentheses, functions)
+  private parsePrimary(): number {
+    const token = this.peek();
+
+    if (token.type === 'NUM') {
+      this.next();
+      return parseFloat(token.value);
+    }
+
+    if (token.type === 'LPAREN') {
+      this.next(); // consume '('
+      const val = this.parseAddSub();
+      if (this.peek().type === 'RPAREN') {
+        this.next(); // consume ')'
+      }
+      return val;
+    }
+
+    if (token.type === 'IDENT') {
+      const ident = this.next().value;
+
+      // Constants
+      if (ident === 'pi') return Math.PI;
+      if (ident === 'e') return Math.E;
+
+      // Functions with parentheses
+      let arg = 0;
+      if (this.peek().type === 'LPAREN') {
+        this.next(); // consume '('
+        arg = this.parseAddSub();
+        if (this.peek().type === 'RPAREN') {
+          this.next(); // consume ')'
+        }
+      } else {
+        // Function called without parens directly preceding a number or unary e.g. √16
+        arg = this.parseUnary();
+      }
+
+      switch (ident) {
+        case 'sin': {
+          if (!this.isRadians) {
+            const deg = arg % 360;
+            if (deg === 0 || deg === 180 || deg === -180) return 0;
+            if (deg === 90 || deg === -270) return 1;
+            if (deg === 270 || deg === -90) return -1;
+            return Math.sin((deg * Math.PI) / 180);
+          }
+          return Math.sin(arg);
+        }
+        case 'cos': {
+          if (!this.isRadians) {
+            const deg = arg % 360;
+            if (deg === 90 || deg === 270 || deg === -90 || deg === -270) return 0;
+            if (deg === 0) return 1;
+            if (deg === 180 || deg === -180) return -1;
+            return Math.cos((deg * Math.PI) / 180);
+          }
+          return Math.cos(arg);
+        }
+        case 'tan': {
+          if (!this.isRadians) {
+            const deg = arg % 360;
+            if (deg === 0 || deg === 180 || deg === -180) return 0;
+            if (deg === 45 || deg === 225 || deg === -135 || deg === -315) return 1;
+            if (deg === 135 || deg === 315 || deg === -45 || deg === -225) return -1;
+            if (deg === 90 || deg === 270 || deg === -90 || deg === -270) return NaN;
+            return Math.tan((deg * Math.PI) / 180);
+          }
+          return Math.tan(arg);
+        }
+        case 'asin': {
+          const res = Math.asin(arg);
+          return this.isRadians ? res : (res * 180) / Math.PI;
+        }
+        case 'acos': {
+          const res = Math.acos(arg);
+          return this.isRadians ? res : (res * 180) / Math.PI;
+        }
+        case 'atan': {
+          const res = Math.atan(arg);
+          return this.isRadians ? res : (res * 180) / Math.PI;
+        }
+        case 'sinh':
+          return Math.sinh(arg);
+        case 'cosh':
+          return Math.cosh(arg);
+        case 'tanh':
+          return Math.tanh(arg);
+        case 'sqrt':
+          return arg < 0 ? NaN : Math.sqrt(arg);
+        case 'cbrt':
+          return Math.cbrt(arg);
+        case 'ln':
+          return arg <= 0 ? (arg === 0 ? -Infinity : NaN) : Math.log(arg);
+        case 'log':
+        case 'log10':
+          return arg <= 0 ? (arg === 0 ? -Infinity : NaN) : Math.log10(arg);
+        case 'abs':
+          return Math.abs(arg);
+        case 'exp':
+          return Math.exp(arg);
+        case 'fact':
+          return calculateFactorial(arg);
+        default:
+          return arg;
+      }
+    }
+
+    return 0;
+  }
+}
+
 export function evaluateMathExpression(
   expr: string,
   isRadians: boolean = false
@@ -78,56 +476,24 @@ export function evaluateMathExpression(
   if (!expr || !expr.trim()) return { result: '0' };
 
   try {
-    let balanced = autoCloseParentheses(expr.trim());
+    const balanced = autoCloseParentheses(expr.trim());
+    const tokens = tokenize(balanced);
 
-    let sanitized = balanced
-      .replace(/×/g, '*')
-      .replace(/÷/g, '/')
-      .replace(/−/g, '-')
-      .replace(/π/g, 'Math.PI')
-      .replace(/e(?![a-zA-Z0-9])/g, 'Math.E');
-
-    sanitized = sanitized.replace(/(\d+(\.\d+)?)%/g, '($1/100)');
-    sanitized = sanitized.replace(/√\(/g, 'Math.sqrt(');
-    sanitized = sanitized.replace(/√(\d+(\.\d+)?)/g, 'Math.sqrt($1)');
-    sanitized = sanitized.replace(/∛\(/g, 'Math.cbrt(');
-    sanitized = sanitized.replace(/∛(\d+(\.\d+)?)/g, 'Math.cbrt($1)');
-    sanitized = sanitized.replace(/(\w+)\^(\w+|\([^)]+\))/g, 'Math.pow($1, $2)');
-
-    // Trigonometry
-    if (!isRadians) {
-      sanitized = sanitized.replace(/sin\(([^)]+)\)/g, 'Math.sin(($1) * Math.PI / 180)');
-      sanitized = sanitized.replace(/cos\(([^)]+)\)/g, 'Math.cos(($1) * Math.PI / 180)');
-      sanitized = sanitized.replace(/tan\(([^)]+)\)/g, 'Math.tan(($1) * Math.PI / 180)');
-    } else {
-      sanitized = sanitized.replace(/sin\(/g, 'Math.sin(');
-      sanitized = sanitized.replace(/cos\(/g, 'Math.cos(');
-      sanitized = sanitized.replace(/tan\(/g, 'Math.tan(');
+    if (tokens.length <= 1) {
+      return { result: '0' };
     }
 
-    sanitized = sanitized.replace(/ln\(/g, 'Math.log(');
-    sanitized = sanitized.replace(/log\(/g, 'Math.log10(');
-    // Whitelist check: allow numbers, arithmetic operators, and safe Math functions
-    const validTokens = /^(?:[0-9+\-*/()., \t]|Math\.(?:sqrt|cbrt|pow|sin|cos|tan|log|log10|abs|PI|E))+$/;
-    if (!validTokens.test(sanitized)) {
-      return { result: 'Error', error: 'Invalid characters in expression' };
+    const parser = new Parser(tokens, isRadians);
+    const numResult = parser.parse();
+
+    if (isNaN(numResult)) {
+      return { result: 'Error', error: 'Invalid calculation' };
     }
 
-    const evalFn = new Function(`"use strict"; return (${sanitized});`);
-    const val = evalFn();
-
-    if (typeof val !== 'number' || isNaN(val)) {
-      return { result: 'Error', error: 'Undefined calculation' };
-    }
-
-    if (!isFinite(val)) {
-      return { result: 'Infinity' };
-    }
-
-    const rounded = Math.abs(val) < 1e-12 ? 0 : parseFloat(val.toPrecision(12));
-    return { result: rounded.toString() };
+    const formatted = cleanFloat(numResult);
+    return { result: formatted };
   } catch (err: any) {
-    return { result: 'Error', error: err.message || 'Syntax Error' };
+    return { result: 'Error', error: err?.message || 'Syntax Error' };
   }
 }
 

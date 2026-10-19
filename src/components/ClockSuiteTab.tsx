@@ -350,7 +350,7 @@ export function ClockSuiteTab() {
               ...a,
               time: alarmTime,
               label: alarmLabel.trim() || 'Alarm',
-              days: alarmDays.length > 0 ? alarmDays : [0, 1, 2, 3, 4, 5, 6],
+              days: alarmDays,
               soundType: alarmSound,
               customTrackName: alarmSound === 'custom_music' ? customTrackName : undefined,
               customDataUrl: alarmSound === 'custom_music' ? customDataUrl : undefined,
@@ -365,7 +365,7 @@ export function ClockSuiteTab() {
         id: `alarm-${Date.now()}`,
         time: alarmTime,
         label: alarmLabel.trim() || 'Alarm',
-        days: alarmDays.length > 0 ? alarmDays : [0, 1, 2, 3, 4, 5, 6],
+        days: alarmDays,
         isEnabled: true,
         soundType: alarmSound,
         customTrackName: alarmSound === 'custom_music' ? customTrackName : undefined,
@@ -389,10 +389,11 @@ export function ClockSuiteTab() {
     }
   };
 
-  const selectQuickDays = (type: 'all' | 'weekdays' | 'weekends') => {
+  const selectQuickDays = (type: 'all' | 'weekdays' | 'weekends' | 'once') => {
     if (type === 'all') setAlarmDays([0, 1, 2, 3, 4, 5, 6]);
     else if (type === 'weekdays') setAlarmDays([1, 2, 3, 4, 5]);
     else if (type === 'weekends') setAlarmDays([0, 6]);
+    else if (type === 'once') setAlarmDays([]);
   };
 
   const nextEarliestAlarm = useMemo(() => {
@@ -1362,6 +1363,14 @@ export function ClockSuiteTab() {
                           className="text-[10px] text-slate-600 dark:text-slate-400 hover:underline font-bold cursor-pointer"
                         >
                           Weekends
+                        </button>
+                        <span>•</span>
+                        <button
+                          type="button"
+                          onClick={() => selectQuickDays('once')}
+                          className="text-[10px] text-slate-600 dark:text-slate-400 hover:underline font-bold cursor-pointer"
+                        >
+                          Once
                         </button>
                       </div>
                     </div>

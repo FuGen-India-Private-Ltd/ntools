@@ -44,6 +44,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:showForAllUsers="true"
+            android:inheritShowWhenLocked="true"
             android:launchMode="singleInstance"
             android:exported="false" />
 
