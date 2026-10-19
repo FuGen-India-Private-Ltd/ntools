@@ -67,6 +67,7 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
             );
         }
 
+        try {
             setContentView(R.layout.activity_alarm_alert_overlay);
 
             if (getWindow() != null) {
