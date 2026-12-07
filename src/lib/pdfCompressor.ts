@@ -285,7 +285,7 @@ export async function compressPdfFile(
     });
   }
 
-  let finalBlob = new Blob([compressedBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  let finalBlob = new Blob([compressedBytes as any], { type: 'application/pdf' });
   let compressedSize = finalBlob.size;
 
   // If compression resulted in a larger file (rare, heavily pre-compressed), safely use original

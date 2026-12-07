@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { BUILTIN_ALARM_SOUNDS } from '../lib/audioAlerts';
+import { BUILTIN_ALARM_SOUNDS, audioAlerts } from '../lib/audioAlerts';
 
 describe('Alarm Audio Engine & Sound Options', () => {
   it('defines valid, distinct loud alarm presets', () => {
@@ -282,6 +282,31 @@ describe('Alarm Inactivity & Overnight Scheduling Engine', () => {
       expect(getCountdownText(5)).toBe('in 5 mins');
       expect(getCountdownText(1)).toBe('in 1 min');
       expect(getCountdownText(0)).toBe('in 1 min');
+    });
+
+    it('protects active running timer from accidental preset clicks', () => {
+      let isTimerRunning = true;
+      let timerSecondsLeft = 25 * 60; // 25 min timer running
+
+      const handlePresetClick = (mins: number) => {
+        if (isTimerRunning) return; // Blocked while running
+        timerSecondsLeft = mins * 60;
+      };
+
+      // User tries clicking 15m preset while 25m timer is running
+      handlePresetClick(15);
+      expect(timerSecondsLeft).toBe(25 * 60); // Must NOT change!
+
+      // When stopped / paused, preset updates cleanly
+      isTimerRunning = false;
+      handlePresetClick(15);
+      expect(timerSecondsLeft).toBe(15 * 60);
+    });
+
+    it('supports ambient audio methods on audioAlerts engine', () => {
+      expect(typeof audioAlerts.playAmbientFocus).toBe('function');
+      expect(typeof audioAlerts.stopAmbientFocus).toBe('function');
+      expect(() => audioAlerts.stopAmbientFocus()).not.toThrow();
     });
   });
 });

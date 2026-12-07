@@ -24,11 +24,17 @@ public class TasksWidget extends AppWidgetProvider {
         super.onReceive(context, intent);
 
         if (ACTION_COMPLETE_TASK.equals(intent.getAction())) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
             String taskId = intent.getStringExtra(EXTRA_TASK_ID);
             if (taskId != null && !taskId.isEmpty()) {
                 markTaskComplete(context, taskId);
             }
         } else if (ACTION_OPEN_TASK.equals(intent.getAction())) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
             Intent openIntent = new Intent(context, MainActivity.class);
             openIntent.setAction(Intent.ACTION_VIEW);
             openIntent.setData(Uri.parse("app://unicodeascii.converter/#tasks"));
@@ -54,6 +60,7 @@ public class TasksWidget extends AppWidgetProvider {
                 updated.put(obj);
             }
             prefs.edit().putString(AppWidgetSyncPlugin.KEY_TASKS, updated.toString()).apply();
+            MainActivity.dispatchJsEvent("tasks-updated");
 
             // Refresh all Tasks widgets immediately
             AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -119,6 +126,7 @@ public class TasksWidget extends AppWidgetProvider {
             // PendingIntent template for clicking complete
             Intent completeIntent = new Intent(context, TasksWidget.class);
             completeIntent.setAction(ACTION_COMPLETE_TASK);
+            WidgetSecurityHelper.secureIntent(context, completeIntent);
             PendingIntent completePendingIntent = PendingIntent.getBroadcast(
                 context,
                 302,

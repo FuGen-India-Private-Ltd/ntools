@@ -26,7 +26,10 @@ export async function splitPdfFile(
   options: PdfSplitOptions
 ): Promise<PdfSplitResult> {
   const arrayBuffer = await file.arrayBuffer();
-  const sourcePdf = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  const sourcePdf = await PDFDocument.load(arrayBuffer, {
+    ignoreEncryption: true,
+    throwOnInvalidObject: false,
+  });
   const totalPages = sourcePdf.getPageCount();
 
   if (totalPages === 0) {

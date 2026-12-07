@@ -2,10 +2,13 @@
 // Dispatches updates to Android SharedPreferences & AppWidgetManager immediately on data change
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { getHolidaysForYear, toLocalISODate } from './calendarStorage';
 
 export interface AppWidgetSyncPluginInterface {
   syncTasks(options: { tasksJson: string }): Promise<{ success: boolean }>;
+  getTasks(): Promise<{ tasksJson: string }>;
   syncAlarms(options: { alarmsJson: string }): Promise<{ success: boolean }>;
+  getAlarms(): Promise<{ alarmsJson: string }>;
   syncNotes(options: { notesJson: string }): Promise<{ success: boolean }>;
   syncCalendar(options: { eventsJson: string }): Promise<{ success: boolean }>;
   syncPomodoro(options: { stateJson: string }): Promise<{ success: boolean }>;
@@ -33,6 +36,9 @@ export interface AppWidgetSyncPluginInterface {
     audioRecord: boolean;
     fullScreenIntent?: boolean;
     allEssentialGranted: boolean;
+    manufacturer?: string;
+    brand?: string;
+    isOemAutostartRecommended?: boolean;
   }>;
   checkNotificationPermission(): Promise<{ granted: boolean }>;
   openNotificationSettings(): Promise<{ success: boolean }>;
@@ -58,14 +64,44 @@ export async function syncTasksToNative(tasks: any[]) {
   }
 }
 
+export async function getTasksFromNative(): Promise<any[] | null> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await AppWidgetSync.getTasks();
+      if (res && res.tasksJson) {
+        return JSON.parse(res.tasksJson);
+      }
+    }
+  } catch (e) {
+    console.debug('Widget sync notice (getTasks):', e);
+  }
+  return null;
+}
+
 export async function syncAlarmsToNative(alarms: any[]) {
   try {
     if (Capacitor.isNativePlatform()) {
-      await AppWidgetSync.syncAlarms({ alarmsJson: JSON.stringify(alarms) });
+      // Strip multi-MB base64 customDataUrl so Capacitor Binder / SharedPreferences never drops payload
+      const lightweightAlarms = (alarms || []).map(({ customDataUrl, ...rest }) => rest);
+      await AppWidgetSync.syncAlarms({ alarmsJson: JSON.stringify(lightweightAlarms) });
     }
   } catch (e) {
     console.debug('Widget sync notice (alarms):', e);
   }
+}
+
+export async function getAlarmsFromNative(): Promise<any[] | null> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await AppWidgetSync.getAlarms();
+      if (res && res.alarmsJson) {
+        return JSON.parse(res.alarmsJson);
+      }
+    }
+  } catch (e) {
+    console.debug('Widget sync notice (getAlarms):', e);
+  }
+  return null;
 }
 
 export async function syncNotesToNative(notes: any[]) {
@@ -92,12 +128,29 @@ export async function syncCalendarToNative(events: any[]) {
   try {
     if (Capacitor.isNativePlatform()) {
       const today = new Date();
+      const currentYear = today.getFullYear();
+      // Combine user events with certified Karnataka official festivals and holidays
+      const karnatakaHolidays = [
+        ...getHolidaysForYear(currentYear),
+        ...getHolidaysForYear(currentYear + 1),
+      ].map((h) => ({
+        id: `hol_${h.date}`,
+        title: h.name,
+        date: h.date,
+        type: 'festival',
+        category: 'holiday',
+        description: h.kannadaName,
+        isCompleted: false,
+      }));
+
+      // Merge user events and Karnataka holidays
+      const allEvents = [...(events || []), ...karnatakaHolidays];
       const yesterday = new Date(today.getTime() - 86400000);
-      const yStr = yesterday.toISOString().split('T')[0];
-      const upcoming = events
+      const yStr = toLocalISODate(yesterday);
+      const upcoming = allEvents
         .filter((e) => e.date >= yStr && !e.isCompleted)
         .sort((a, b) => a.date.localeCompare(b.date))
-        .slice(0, 30);
+        .slice(0, 60);
       await AppWidgetSync.syncCalendar({ eventsJson: JSON.stringify(upcoming) });
     }
   } catch (e) {
@@ -295,6 +348,9 @@ export async function checkAllStartupPermissionsNative(): Promise<{
   audioRecord: boolean;
   fullScreenIntent?: boolean;
   allEssentialGranted: boolean;
+  manufacturer?: string;
+  brand?: string;
+  isOemAutostartRecommended?: boolean;
 }> {
   try {
     if (Capacitor.isNativePlatform()) {
@@ -311,6 +367,9 @@ export async function checkAllStartupPermissionsNative(): Promise<{
     audioRecord: true,
     fullScreenIntent: true,
     allEssentialGranted: true,
+    manufacturer: 'Browser',
+    brand: 'Generic',
+    isOemAutostartRecommended: false,
   };
 }
 

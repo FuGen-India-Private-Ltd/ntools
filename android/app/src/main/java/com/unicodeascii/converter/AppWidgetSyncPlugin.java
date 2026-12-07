@@ -66,6 +66,42 @@ public class AppWidgetSyncPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getAlarms(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Context context = getContext();
+            if (context != null) {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String alarmsJson = prefs.getString(KEY_ALARMS, "[]");
+                ret.put("alarmsJson", alarmsJson);
+            } else {
+                ret.put("alarmsJson", "[]");
+            }
+        } catch (Exception e) {
+            ret.put("alarmsJson", "[]");
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getTasks(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Context context = getContext();
+            if (context != null) {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String tasksJson = prefs.getString(KEY_TASKS, "[]");
+                ret.put("tasksJson", tasksJson);
+            } else {
+                ret.put("tasksJson", "[]");
+            }
+        } catch (Exception e) {
+            ret.put("tasksJson", "[]");
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void syncNotes(PluginCall call) {
         try {
             String notesJson = call.getString("notesJson", "[]");
@@ -284,6 +320,21 @@ public class AppWidgetSyncPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    public static boolean isOemAutostartRecommended() {
+        String m = Build.MANUFACTURER != null ? Build.MANUFACTURER.toLowerCase(Locale.US) : "";
+        String b = Build.BRAND != null ? Build.BRAND.toLowerCase(Locale.US) : "";
+        return m.contains("xiaomi") || m.contains("redmi") || m.contains("poco")
+            || m.contains("oppo") || m.contains("realme") || m.contains("oneplus")
+            || m.contains("vivo") || m.contains("iqoo")
+            || m.contains("huawei") || m.contains("honor")
+            || m.contains("samsung") || m.contains("transsion")
+            || m.contains("infinix") || m.contains("tecno") || m.contains("itel")
+            || m.contains("asus")
+            || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
+            || b.contains("oppo") || b.contains("realme") || b.contains("oneplus")
+            || b.contains("vivo") || b.contains("iqoo");
+    }
+
     @PluginMethod
     public void checkAllStartupPermissions(PluginCall call) {
         Context ctx = getContext();
@@ -329,6 +380,9 @@ public class AppWidgetSyncPlugin extends Plugin {
         ret.put("fullScreenIntent", fullScreenIntent);
         boolean allEssential = exactAlarm && batteryExempt && overlay && notifications && audioRecord && fullScreenIntent;
         ret.put("allEssentialGranted", allEssential);
+        ret.put("manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "Unknown");
+        ret.put("brand", Build.BRAND != null ? Build.BRAND : "Unknown");
+        ret.put("isOemAutostartRecommended", isOemAutostartRecommended());
         call.resolve(ret);
     }
 
@@ -502,28 +556,73 @@ public class AppWidgetSyncPlugin extends Plugin {
         Context ctx = act != null ? act : getContext();
         String pkg = ctx != null ? ctx.getPackageName() : "com.unicodeascii.converter";
         boolean launched = false;
+        String m = Build.MANUFACTURER != null ? Build.MANUFACTURER.toLowerCase(Locale.US) : "";
+        String b = Build.BRAND != null ? Build.BRAND.toLowerCase(Locale.US) : "";
 
-        Intent[] autostartIntents = new Intent[] {
-            // Xiaomi / MIUI / HyperOS
-            new Intent().setComponent(new ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
-            // Huawei / Honor
-            new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
-            new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")),
-            // Oppo / Realme / ColorOS
-            new Intent().setComponent(new ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
-            new Intent().setComponent(new ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
-            // Vivo / iQOO / FuntouchOS / OriginOS
-            new Intent().setComponent(new ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
-            new Intent().setComponent(new ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
-            new Intent().setComponent(new ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")),
-            // Samsung
-            new Intent().setComponent(new ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")),
-            new Intent().setComponent(new ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity")),
-            // OnePlus / OxygenOS
-            new Intent().setComponent(new ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"))
-        };
+        java.util.List<Intent> prioritizedIntents = new java.util.ArrayList<>();
 
-        for (Intent intent : autostartIntents) {
+        // 1. Xiaomi / Redmi / POCO / MIUI / HyperOS
+        if (m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") || b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.miui.securitycenter", "com.miui.powercenter.PowerSettings")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")));
+            prioritizedIntents.add(new Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT));
+        }
+
+        // 2. Vivo / iQOO / FuntouchOS / OriginOS
+        if (m.contains("vivo") || m.contains("iqoo") || b.contains("vivo") || b.contains("iqoo")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.vivo.abe", "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity")));
+        }
+
+        // 3. Oppo / Realme / OnePlus / ColorOS / RealmeUI / OxygenOS
+        if (m.contains("oppo") || m.contains("realme") || m.contains("oneplus") || b.contains("oppo") || b.contains("realme") || b.contains("oneplus")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.oplus.battery", "com.oplus.battery.AppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.StartupAppListActivity")));
+        }
+
+        // 4. Samsung OneUI
+        if (m.contains("samsung") || b.contains("samsung")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.AppSleepListActivity")));
+        }
+
+        // 5. Huawei / Honor
+        if (m.contains("huawei") || m.contains("honor") || b.contains("huawei") || b.contains("honor")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity")));
+        }
+
+        // 6. Transsion (Infinix / Tecno / itel)
+        if (m.contains("transsion") || m.contains("infinix") || m.contains("tecno") || m.contains("itel")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.transsion.phonemanager", "com.transsion.phonemanager.view.AppAutoStartListActivity")));
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.transsion.phonemanager", "com.transsion.phonemanager.view.AutoStartAppListActivity")));
+        }
+
+        // 7. Asus / ROG
+        if (m.contains("asus")) {
+            prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")));
+        }
+
+        // Add standard OEM fallbacks
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")));
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")));
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")));
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")));
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")));
+        prioritizedIntents.add(new Intent().setComponent(new ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")));
+
+        for (Intent intent : prioritizedIntents) {
             try {
                 if (act != null) {
                     act.startActivity(intent);
@@ -540,12 +639,28 @@ public class AppWidgetSyncPlugin extends Plugin {
 
         if (!launched) {
             try {
-                Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                Intent fallback = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg));
                 if (act != null) {
                     act.startActivity(fallback);
+                    launched = true;
                 } else if (ctx != null) {
                     fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     ctx.startActivity(fallback);
+                    launched = true;
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (!launched) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                if (act != null) {
+                    act.startActivity(fallback);
+                    launched = true;
+                } else if (ctx != null) {
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(fallback);
+                    launched = true;
                 }
             } catch (Exception e) {
                 try {
@@ -555,12 +670,15 @@ public class AppWidgetSyncPlugin extends Plugin {
                         details.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         ctx.startActivity(details);
                     }
+                    launched = true;
                 } catch (Exception ignored) {}
             }
         }
 
         JSObject retVal = new JSObject();
         retVal.put("success", true);
+        retVal.put("launched", launched);
+        retVal.put("manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "Unknown");
         call.resolve(retVal);
     }
 
@@ -575,6 +693,9 @@ public class AppWidgetSyncPlugin extends Plugin {
                 AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
                 if (am != null) {
                     Intent intent = new Intent(ctx, AlarmReceiver.class);
+                    intent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
+                    intent.setData(Uri.parse("ntools://alarm/" + id));
+                    intent.setPackage(ctx.getPackageName());
                     intent.putExtra("alarmId", id);
                     intent.putExtra("alarmLabel", label);
                     intent.putExtra("alarmTime", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(System.currentTimeMillis() + ((long) seconds * 1000))));
@@ -582,7 +703,7 @@ public class AppWidgetSyncPlugin extends Plugin {
 
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                    PendingIntent pi = PendingIntent.getBroadcast(ctx, id.hashCode(), intent, flags);
+                    PendingIntent pi = PendingIntent.getBroadcast(ctx, id.hashCode() & 0x7FFFFFFF, intent, flags);
 
                     long triggerAt = System.currentTimeMillis() + ((long) seconds * 1000);
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -609,9 +730,12 @@ public class AppWidgetSyncPlugin extends Plugin {
                 AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
                 if (am != null) {
                     Intent intent = new Intent(ctx, AlarmReceiver.class);
+                    intent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
+                    intent.setData(Uri.parse("ntools://alarm/" + id));
+                    intent.setPackage(ctx.getPackageName());
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                    PendingIntent pi = PendingIntent.getBroadcast(ctx, id.hashCode(), intent, flags);
+                    PendingIntent pi = PendingIntent.getBroadcast(ctx, id.hashCode() & 0x7FFFFFFF, intent, flags);
                     am.cancel(pi);
                 }
             }
@@ -629,6 +753,9 @@ public class AppWidgetSyncPlugin extends Plugin {
                 AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
                 if (am != null) {
                     Intent intent = new Intent(ctx, AlarmReceiver.class);
+                    intent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
+                    intent.setData(Uri.parse("ntools://alarm/test"));
+                    intent.setPackage(ctx.getPackageName());
                     intent.putExtra("alarmId", "test_alarm_" + System.currentTimeMillis());
                     intent.putExtra("alarmLabel", "Test Alarm Popup");
                     intent.putExtra("alarmTime", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
@@ -660,6 +787,12 @@ public class AppWidgetSyncPlugin extends Plugin {
             Context ctx = getContext();
             if (ctx != null) {
                 AlarmService.stopAlarm(ctx);
+                AlarmReceiver.stopReceiverPlayback();
+                AlarmReceiver.releaseWakeLock();
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(AlarmService.NOTIFICATION_ID);
+                }
             }
             AlarmAlertOverlayActivity.dismissActiveOverlay();
         } catch (Exception ignored) {}
@@ -675,6 +808,12 @@ public class AppWidgetSyncPlugin extends Plugin {
             Context ctx = getContext();
             if (ctx != null) {
                 AlarmService.stopAlarm(ctx);
+                AlarmReceiver.stopReceiverPlayback();
+                AlarmReceiver.releaseWakeLock();
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(AlarmService.NOTIFICATION_ID);
+                }
             }
             AlarmAlertOverlayActivity.snoozeActiveOverlay((long) minutes * 60 * 1000);
         } catch (Exception ignored) {}
@@ -689,6 +828,15 @@ public class AppWidgetSyncPlugin extends Plugin {
             if (context != null) {
                 SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 prefs.edit().putString(key, value).commit();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        Context dpsCtx = context.createDeviceProtectedStorageContext();
+                        if (dpsCtx != null) {
+                            dpsCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                  .edit().putString(key, value).commit();
+                        }
+                    } catch (Exception ignored) {}
+                }
             }
         } catch (Exception ignored) {}
     }

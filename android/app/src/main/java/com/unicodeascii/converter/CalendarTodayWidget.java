@@ -89,18 +89,24 @@ public class CalendarTodayWidget extends AppWidgetProvider {
                     }
                 }
 
-                // If no festival from events, check common Indian/Karnataka dates or tasks
+                // If no festival from synced events, check fixed annual solar holidays
                 if (todayFestival.isEmpty()) {
                     int m = cal.get(Calendar.MONTH) + 1;
                     int day = cal.get(Calendar.DAY_OF_MONTH);
-                    if (m == 9 && day == 13) {
-                        todayFestival = "🌟 Ganesh Chaturthi Festival";
-                    } else if (m == 11 && day == 1) {
+                    if (m == 11 && day == 1) {
                         todayFestival = "🌟 Kannada Rajyotsava (ಕರ್ನಾಟಕ ರಾಜ್ಯೋತ್ಸವ)";
+                    } else if (m == 1 && day == 14) {
+                        todayFestival = "🌾 Makara Sankranti (ಎಳ್ಳು-ಬೆಲ್ಲ)";
                     } else if (m == 8 && day == 15) {
                         todayFestival = "🇮🇳 Independence Day";
                     } else if (m == 1 && day == 26) {
                         todayFestival = "🇮🇳 Republic Day";
+                    } else if (m == 10 && day == 2) {
+                        todayFestival = "🕊️ Gandhi Jayanti";
+                    } else if (m == 4 && day == 14) {
+                        todayFestival = "⚖️ Dr. B.R. Ambedkar Jayanti";
+                    } else if (m == 5 && day == 1) {
+                        todayFestival = "⚒️ May Day (ಕಾರ್ಮಿಕರ ದಿನ)";
                     } else {
                         todayFestival = "📅 All Clear Today";
                     }

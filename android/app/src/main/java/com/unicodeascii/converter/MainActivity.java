@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
@@ -17,6 +18,11 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         requestNeededPermissions();
         try {
+            BootReceiver.rescheduleAllClockAlarms(this);
+            BootReceiver.rescheduleAllTaskAlarms(this);
+            BootReceiver.rescheduleAllCalendarReminders(this);
+        } catch (Exception ignored) {}
+        try {
             if (getBridge() != null && getBridge().getWebView() != null) {
                 android.webkit.WebView wv = getBridge().getWebView();
                 android.webkit.WebSettings ws = wv.getSettings();
@@ -27,7 +33,7 @@ public class MainActivity extends BridgeActivity {
                     ws.setOffscreenPreRaster(true);
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ws.setSafeBrowsingEnabled(false);
+                    ws.setSafeBrowsingEnabled(true);
                 }
                 wv.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
 
@@ -35,6 +41,15 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void onPermissionRequest(final android.webkit.PermissionRequest request) {
                         MainActivity.this.runOnUiThread(() -> {
+                            // Validate origin: only honor permission requests from trusted local application origin
+                            android.net.Uri origin = request.getOrigin();
+                            String host = origin != null ? origin.getHost() : null;
+                            boolean isLocalHost = host != null && (host.equals("localhost") || host.equals("127.0.0.1"));
+                            if (!isLocalHost) {
+                                request.deny();
+                                return;
+                            }
+
                             boolean hasAudio = false;
                             for (String res : request.getResources()) {
                                 if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
@@ -45,16 +60,16 @@ public class MainActivity extends BridgeActivity {
                             if (hasAudio) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                                     if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        request.grant(request.getResources());
+                                        request.grant(new String[]{android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                                     } else {
                                         pendingPermissionRequest = request;
                                         requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 101);
                                     }
                                 } else {
-                                    request.grant(request.getResources());
+                                    request.grant(new String[]{android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                                 }
                             } else {
-                                request.grant(request.getResources());
+                                request.deny();
                             }
                         });
                     }
@@ -72,11 +87,19 @@ public class MainActivity extends BridgeActivity {
                 private boolean wasOpen = false;
                 @Override
                 public void onGlobalLayout() {
-                    android.graphics.Rect r = new android.graphics.Rect();
-                    decorView.getWindowVisibleDisplayFrame(r);
-                    int screenHeight = decorView.getRootView().getHeight();
-                    int keypadHeight = screenHeight - r.bottom;
-                    boolean isNowOpen = keypadHeight > screenHeight * 0.15;
+                    boolean isNowOpen = false;
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        android.view.WindowInsets insets = decorView.getRootWindowInsets();
+                        if (insets != null) {
+                            isNowOpen = insets.isVisible(android.view.WindowInsets.Type.ime());
+                        }
+                    } else {
+                        android.graphics.Rect r = new android.graphics.Rect();
+                        decorView.getWindowVisibleDisplayFrame(r);
+                        int screenHeight = decorView.getRootView().getHeight();
+                        int keypadHeight = screenHeight - r.bottom;
+                        isNowOpen = keypadHeight > screenHeight * 0.18;
+                    }
                     if (isNowOpen != wasOpen) {
                         wasOpen = isNowOpen;
                         if (isNowOpen) {
@@ -226,10 +249,11 @@ public class MainActivity extends BridgeActivity {
 
     public static void dispatchJsEvent(String eventName) {
         if (instance != null && instance.getBridge() != null && instance.getBridge().getWebView() != null) {
+            final String quotedEvent = JSONObject.quote(eventName);
             instance.runOnUiThread(() -> {
                 try {
                     instance.getBridge().getWebView().evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('" + eventName + "'));", null
+                        "window.dispatchEvent(new CustomEvent(" + quotedEvent + "));", null
                     );
                 } catch (Exception ignored) {}
             });
@@ -286,7 +310,7 @@ public class MainActivity extends BridgeActivity {
 
     private void deliverRouteToWebView(String route) {
         if (route == null || route.isEmpty()) return;
-        final String safeRoute = route.replace("'", "\\'");
+        final String quotedRoute = JSONObject.quote(route);
 
         Runnable dispatchNav = () -> {
             try {
@@ -294,8 +318,9 @@ public class MainActivity extends BridgeActivity {
                     getBridge().getWebView().evaluateJavascript(
                         "(function() { " +
                         "  try { " +
-                        "    window.location.hash = '" + safeRoute + "'; " +
-                        "    window.dispatchEvent(new CustomEvent('app-route-navigate', { detail: { route: '" + safeRoute + "' } })); " +
+                        "    var r = " + quotedRoute + "; " +
+                        "    window.location.hash = r; " +
+                        "    window.dispatchEvent(new CustomEvent('app-route-navigate', { detail: { route: r } })); " +
                         "  } catch(e) {} " +
                         "})()", null
                     );

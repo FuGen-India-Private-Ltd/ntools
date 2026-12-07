@@ -67,7 +67,7 @@ export function UnitConverterView() {
   return (
     <div className="space-y-4 max-w-xl mx-auto">
       {/* Category Horizontal Scroller */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none no-scrollbar">
+      <div className="flex flex-wrap items-center gap-1.5 pb-2">
         {(Object.keys(UNIT_CATEGORIES) as UnitCategory[]).map((cat) => {
           const isSelected = category === cat;
           const CatIcon = CATEGORY_ICONS[cat];
@@ -163,9 +163,9 @@ export function UnitConverterView() {
         </div>
 
         {/* Quick Value Presets */}
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex items-center gap-2 pt-1 flex-wrap">
           <span className="text-[10px] uppercase font-bold text-slate-400">Presets:</span>
-          {[1, 5, 10, 50, 100].map((v) => (
+          {[1, 5, 10, 50, 100, 500, 1000].map((v) => (
             <button
               key={v}
               type="button"
@@ -175,6 +175,37 @@ export function UnitConverterView() {
               {v}
             </button>
           ))}
+        </div>
+
+        {/* All Units Quick Conversion Overview */}
+        <div className="pt-2 border-t border-white/10 space-y-1.5">
+          <span className="text-[10px] uppercase font-bold text-slate-400 block">
+            All Conversions ({fromValue || '0'} {catData.units.find((u) => u.id === fromUnit)?.name.split(' ')[0]})
+          </span>
+          <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+            {catData.units.map((u) => {
+              if (u.id === fromUnit) return null;
+              const val = convertUnits(category, numVal, fromUnit, u.id);
+              return (
+                <div
+                  key={u.id}
+                  onClick={() => setToUnit(u.id)}
+                  className={`p-2 rounded-xl text-left cursor-pointer transition active:scale-95 ${
+                    toUnit === u.id
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'liquid-glass-card hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {u.name}
+                  </div>
+                  <div className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {val}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

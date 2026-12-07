@@ -72,7 +72,8 @@ export async function saveAndDownloadFile(
       // 1. Android / Native Capacitor Public Scoped Storage in Documents/nTools/
       const base64Data = await blobToBase64(blob);
       const cleanFileName = fileName.replace(/[\\/:*?"<>|]/g, '_');
-      const folderPrefix = subFolder ? `nTools/${subFolder}` : 'nTools';
+      const cleanSubFolder = subFolder ? subFolder.replace(/\.\.[\/\\]?/g, '').replace(/[\\:*?"<>|]/g, '_').trim() : '';
+      const folderPrefix = cleanSubFolder ? `nTools/${cleanSubFolder}` : 'nTools';
       const targetRelPath = `${folderPrefix}/${cleanFileName}`;
 
       let writtenFile;

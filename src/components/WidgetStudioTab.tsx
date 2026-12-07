@@ -46,32 +46,193 @@ export type WidgetPreviewType =
   | 'converter'
   | 'quick_launch';
 
-interface WidgetDef {
+export interface WidgetDef {
   id: WidgetPreviewType;
   label: string;
   icon: React.ElementType;
   previewImg: string;
   sizeDesc: string;
+  description: string;
+  tag: string;
 }
 
-const WIDGET_TABS: WidgetDef[] = [
-  { id: 'clock_transparent', label: 'Transparent Clock', icon: ClockIcon, previewImg: '/widget-previews/widget_preview_clock_transparent.png', sizeDesc: '3 × 1 Cells' },
-  { id: 'clock_vertical', label: 'Vertical Stacked Clock', icon: ClockIcon, previewImg: '/widget-previews/widget_preview_clock_vertical.png', sizeDesc: '2 × 2 Cells' },
-  { id: 'alarm', label: 'Next Alarm', icon: Bell, previewImg: '/widget-previews/widget_preview_alarm.png', sizeDesc: '3 × 1 Cells' },
-  { id: 'calendar_today', label: "Today's Agenda", icon: CalendarDays, previewImg: '/widget-previews/widget_preview_calendar_today.png', sizeDesc: '4 × 1 Cells' },
-  { id: 'calculator', label: 'Smart Calculator', icon: CalcIcon, previewImg: '/widget-previews/widget_preview_calculator.png', sizeDesc: '3 × 2 Cells' },
-  { id: 'pomodoro', label: 'Pomodoro Focus', icon: Timer, previewImg: '/widget-previews/widget_preview_pomodoro.png', sizeDesc: '3 × 1 Cells' },
-  { id: 'clock', label: 'Clock & Alarms', icon: ClockIcon, previewImg: '/widget-previews/widget_preview_clock.png', sizeDesc: '3 × 1 Cells' },
-  { id: 'notes', label: 'Quick Notes', icon: StickyNote, previewImg: '/widget-previews/widget_preview_notes.png', sizeDesc: '3 × 2 Cells' },
-  { id: 'calendar', label: 'Monthly Calendar', icon: CalendarIcon, previewImg: '/widget-previews/widget_preview_calendar.png', sizeDesc: '4 × 3 Cells' },
-  { id: 'tasks', label: 'Tasks Checklist', icon: CheckSquare, previewImg: '/widget-previews/widget_preview_tasks.png', sizeDesc: '4 × 2 Cells' },
-  { id: 'converter', label: 'Kannada Quick', icon: FileCode, previewImg: '/widget-previews/widget_preview_single_tool.png', sizeDesc: '2 × 1 Cells' },
-  { id: 'quick_launch', label: 'Tool Dock', icon: LayoutGrid, previewImg: '/widget-previews/widget_preview_quick_launch.png', sizeDesc: '4 × 1 Cells' },
+export interface WidgetSectionDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: React.ElementType;
+  badge: string;
+  widgets: WidgetDef[];
+}
+
+export const WIDGET_SECTIONS: WidgetSectionDef[] = [
+  {
+    id: 'clocks',
+    title: 'Clocks & Alarms',
+    subtitle: 'Adaptive timepieces, countdowns, and timers for your home screen',
+    icon: ClockIcon,
+    badge: '5 Widgets',
+    widgets: [
+      {
+        id: 'clock_transparent',
+        label: 'Transparent Clock',
+        icon: ClockIcon,
+        previewImg: '/widget-previews/widget_preview_clock_transparent.png',
+        sizeDesc: '3 × 1 Cells',
+        tag: 'Minimal Wallpaper',
+        description: 'Ultra-clean transparent clock that seamlessly blends with your wallpaper and adapts to system light/dark mode.',
+      },
+      {
+        id: 'clock_vertical',
+        label: 'Vertical Stacked Clock',
+        icon: ClockIcon,
+        previewImg: '/widget-previews/widget_preview_clock_vertical.png',
+        sizeDesc: '2 × 2 Cells',
+        tag: 'Bold Typography',
+        description: 'Two-row stacked bold hour & minute digital display with date and AM/PM indicators.',
+      },
+      {
+        id: 'alarm',
+        label: 'Next Alarm',
+        icon: Bell,
+        previewImg: '/widget-previews/widget_preview_alarm.png',
+        sizeDesc: '3 × 1 Cells',
+        tag: 'Alarm Control',
+        description: 'Glanceable alarm countdown with real-time remaining duration and one-tap enable/disable switch.',
+      },
+      {
+        id: 'clock',
+        label: 'Clock & Alarms Combo',
+        icon: ClockIcon,
+        previewImg: '/widget-previews/widget_preview_clock.png',
+        sizeDesc: '3 × 1 Cells',
+        tag: 'Combo Hub',
+        description: 'Current digital time coupled with next scheduled morning alarm and weekday status.',
+      },
+      {
+        id: 'pomodoro',
+        label: 'Pomodoro Focus Timer',
+        icon: Timer,
+        previewImg: '/widget-previews/widget_preview_pomodoro.png',
+        sizeDesc: '3 × 1 Cells',
+        tag: 'Focus Session',
+        description: 'Interactive study timer with start, pause, and reset actions directly from your home screen.',
+      },
+    ],
+  },
+  {
+    id: 'calendar',
+    title: 'Calendar & Schedule',
+    subtitle: 'At-a-glance agenda, upcoming festivals, and monthly dates',
+    icon: CalendarDays,
+    badge: '2 Widgets',
+    widgets: [
+      {
+        id: 'calendar_today',
+        label: "Today's Agenda",
+        icon: CalendarDays,
+        previewImg: '/widget-previews/widget_preview_calendar_today.png',
+        sizeDesc: '4 × 1 Cells',
+        tag: 'Daily Schedule',
+        description: "Shows today's date with upcoming holidays, birthdays, and priority agenda reminders in one compact bar.",
+      },
+      {
+        id: 'calendar',
+        label: 'Monthly Calendar',
+        icon: CalendarIcon,
+        previewImg: '/widget-previews/widget_preview_calendar.png',
+        sizeDesc: '4 × 3 Cells',
+        tag: 'Full Month Grid',
+        description: 'Monthly date matrix with festival indicators, current day highlight, and quick event peek.',
+      },
+    ],
+  },
+  {
+    id: 'productivity',
+    title: 'Productivity & Notes',
+    subtitle: 'Study notes, daily checklist, and on-screen calculator',
+    icon: StickyNote,
+    badge: '3 Widgets',
+    widgets: [
+      {
+        id: 'notes',
+        label: 'Quick Notes',
+        icon: StickyNote,
+        previewImg: '/widget-previews/widget_preview_notes.png',
+        sizeDesc: '3 × 2 Cells',
+        tag: 'Study Notes',
+        description: 'Preview your most recent pinned notes with a 1-tap shortcut to write a fresh note instantly.',
+      },
+      {
+        id: 'tasks',
+        label: 'Tasks Checklist',
+        icon: CheckSquare,
+        previewImg: '/widget-previews/widget_preview_tasks.png',
+        sizeDesc: '4 × 2 Cells',
+        tag: 'Daily Todos',
+        description: 'Interactive checklist displaying pending items for today and tomorrow with direct completion toggles.',
+      },
+      {
+        id: 'calculator',
+        label: 'Smart Calculator',
+        icon: CalcIcon,
+        previewImg: '/widget-previews/widget_preview_calculator.png',
+        sizeDesc: '3 × 2 Cells',
+        tag: 'Live Numpad',
+        description: 'Fully interactive 16-key keypad calculator that performs calculations right on your home screen.',
+      },
+    ],
+  },
+  {
+    id: 'tools',
+    title: 'Quick Launch & Converters',
+    subtitle: 'Fast 1-tap app shortcuts and offline Kannada converters',
+    icon: LayoutGrid,
+    badge: '2 Widgets',
+    widgets: [
+      {
+        id: 'quick_launch',
+        label: 'Tool Dock Bar',
+        icon: LayoutGrid,
+        previewImg: '/widget-previews/widget_preview_quick_launch.png',
+        sizeDesc: '4 × 1 Cells',
+        tag: '4-in-1 Launcher',
+        description: 'Instant launcher bar to open Kannada Sanka, Files & PDF Hub, Tasks, and Clock with zero latency.',
+      },
+      {
+        id: 'converter',
+        label: 'Kannada Quick Sanka',
+        icon: FileCode,
+        previewImg: '/widget-previews/widget_preview_single_tool.png',
+        sizeDesc: '2 × 1 Cells',
+        tag: 'Nudi / Baraha',
+        description: 'Live ASCII to Kannada Unicode preview with instant translation launch button.',
+      },
+    ],
+  },
+];
+
+const WIDGET_TABS: WidgetDef[] = WIDGET_SECTIONS.flatMap((s) => s.widgets);
+
+const MATERIAL_STYLES: { id: WidgetBgStyle; label: string; desc: string }[] = [
+  { id: 'liquid-glass', label: 'Liquid Glass', desc: 'Ultra-Clear' },
+  { id: 'glass', label: 'Frosted Glass', desc: 'Subtle Blur' },
+  { id: 'solid', label: 'Solid Card', desc: 'Opaque Dark' },
+  { id: 'gradient', label: 'Gradient', desc: 'Linear Shade' },
+  { id: 'mesh', label: 'Mesh Aurora', desc: 'Vibrant Glow' },
+];
+
+const CORNER_OPTIONS = [
+  { id: 'sm' as const, label: 'Small', radius: '12px' },
+  { id: 'md' as const, label: 'Medium', radius: '16px' },
+  { id: 'lg' as const, label: 'Large', radius: '24px' },
+  { id: 'full' as const, label: 'Full Pill', radius: 'Rounded' },
 ];
 
 export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
   const [config, setConfig] = useState<WidgetCustomizationConfig>(() => getStoredWidgetConfig());
   const [selectedPreview, setSelectedPreview] = useState<WidgetPreviewType>('clock_transparent');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [syncNotice, setSyncNotice] = useState(false);
 
   // Interactive mini calculator preview state
@@ -303,27 +464,61 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
 
         {/* Right: Live Dynamic Widget Preview (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          {/* Widget Type Selector Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {WIDGET_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isSelected = selectedPreview === tab.id;
-              return (
+          {/* Section Category Tabs & Widget Selector (No Horizontal Scroll) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                  selectedCategory === 'all'
+                    ? 'liquid-glass-accent text-white shadow-sm'
+                    : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                All (12)
+              </button>
+              {WIDGET_SECTIONS.map((sec) => (
                 <button
-                  key={tab.id}
+                  key={sec.id}
                   type="button"
-                  onClick={() => setSelectedPreview(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 active:scale-95 ${
-                    isSelected
-                      ? 'liquid-glass-accent shadow-sm text-white'
-                      : 'liquid-glass-btn text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  onClick={() => setSelectedCategory(sec.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                    selectedCategory === sec.id
+                      ? 'liquid-glass-accent text-white shadow-sm'
+                      : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
+                  {sec.title.split(' ')[0]} ({sec.widgets.length})
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            {/* Quick Pills for Active Category */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(selectedCategory === 'all'
+                ? WIDGET_TABS
+                : (WIDGET_SECTIONS.find((s) => s.id === selectedCategory)?.widgets || WIDGET_TABS)
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const isSelected = selectedPreview === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedPreview(tab.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 ${
+                      isSelected
+                        ? 'liquid-glass-accent shadow-sm text-white'
+                        : 'liquid-glass-btn text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Active Widget Info Strip */}
@@ -342,7 +537,7 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
           </div>
 
           {/* Smartphone Mockup Preview Frame */}
-          <div className="relative rounded-3xl p-6 sm:p-8 liquid-glass-card liquid-specular flex flex-col items-center justify-center min-h-[380px] overflow-hidden">
+          <div id="widget-live-preview-box" className="relative rounded-3xl p-6 sm:p-8 liquid-glass-card liquid-specular flex flex-col items-center justify-center min-h-[380px] overflow-hidden scroll-mt-20">
             <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/[0.02] to-black/[0.06] dark:via-white/[0.01] dark:to-white/[0.03] pointer-events-none" />
 
             <div className="w-full max-w-sm transition-all z-10">
@@ -438,16 +633,16 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
                     </div>
                     <div className="flex-1 min-w-0 space-y-1">
                       <span className="text-xs font-bold text-amber-400 block truncate">
-                        🌟 Ganesh Chaturthi Festival
+                        Ganesh Chaturthi Festival
                       </span>
                       <span className="text-xs font-bold text-white block truncate">
-                        🎂 Birthday Celebration &amp; Study
+                        Birthday Celebration &amp; Study
                       </span>
                       <span className="text-[10px] text-slate-400 block truncate">
-                        ☑ Review Literature Notes (Due today)
+                        Review Literature Notes (Due today)
                       </span>
                       <span className="text-[10px] text-sky-400 font-bold block pt-1">
-                        Tap to open calendar ➔
+                        Tap to open calendar
                       </span>
                     </div>
                   </div>
@@ -509,7 +704,7 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center font-bold text-sm">
-                          ⏱
+                          
                         </span>
                         <div>
                           <div className="text-2xl font-black font-mono tracking-tight text-white">
@@ -612,7 +807,7 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
 
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
                       <span>2 pinned notes</span>
-                      <span className="text-slate-300 font-semibold">Tap to capture ➔</span>
+                      <span className="text-slate-300 font-semibold">Tap to capture</span>
                     </div>
                   </div>
                 )}
@@ -651,7 +846,7 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
 
                     <div className="p-2.5 rounded-xl bg-white/10 border border-white/10 flex items-center justify-between text-xs">
                       <div>
-                        <span className="font-bold text-white block">🌟 Ganesh Chaturthi</span>
+                        <span className="font-bold text-white block">Ganesh Chaturthi</span>
                         <span className="text-[10px] text-amber-300">Local &amp; Regional Festival</span>
                       </div>
                       <span className="text-[10px] font-bold text-slate-300">Sep 15</span>
@@ -714,13 +909,13 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
                         <FileCode className="w-4 h-4" /> Kannada Quick
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">
-                        NUDI ➔ UNI
+                        NUDI &rarr; UNI
                       </span>
                     </div>
 
                     <div className="p-3 rounded-2xl bg-white/10 border border-white/10 text-xs font-mono space-y-1">
                       <div className="text-slate-300">PÀ£ÀßqÀ £ÁqÀÄ ¸ÀÄAzÀgÀ £ÁqÀÄ</div>
-                      <div className="text-white font-bold font-sans">➔ ಕನ್ನಡ ನಾಡು ಸುಂದರ ನಾಡು</div>
+                      <div className="text-white font-bold font-sans">&rarr; ಕನ್ನಡ ನಾಡು ಸುಂದರ ನಾಡು</div>
                     </div>
 
                     <div className="text-[10px] text-slate-400 flex justify-between">
@@ -746,11 +941,11 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
                         <span className="text-[10px] font-bold text-white mt-1">Files</span>
                       </div>
                       <div className="p-2.5 rounded-2xl bg-white/10 border border-white/10 flex flex-col items-center gap-1">
-                        <span className="text-base font-black text-teal-400">☑</span>
+                        <span className="text-base font-black text-teal-400"><CheckSquare className="w-4 h-4" /></span>
                         <span className="text-[10px] font-bold text-white">Tasks</span>
                       </div>
                       <div className="p-2.5 rounded-2xl bg-white/10 border border-white/10 flex flex-col items-center gap-1">
-                        <span className="text-base font-black text-indigo-400">⏰</span>
+                        <span className="text-base font-black text-indigo-400"><ClockIcon className="w-4 h-4" /></span>
                         <span className="text-[10px] font-bold text-white">Clock</span>
                       </div>
                     </div>
@@ -758,6 +953,140 @@ export const WidgetStudioTab = React.memo(function WidgetStudioTab() {
                 )}
               </div>
           </div>
+        </div>
+      </div>
+
+      {/* Available Widgets Section-by-Section Directory */}
+      <div className="space-y-6 pt-4">
+        <div className="rounded-3xl p-5 sm:p-6 liquid-glass-card liquid-specular flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-indigo-500" />
+              <span>Available Home Screen Widgets</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              12 native Android widgets crafted for zero battery drain. Tap any widget to preview &amp; configure styling.
+            </p>
+          </div>
+          <div className="px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-xs font-bold">
+            12 Widgets in 4 Sections
+          </div>
+        </div>
+
+        {WIDGET_SECTIONS.map((section) => {
+          const SectionIcon = section.icon;
+          return (
+            <div key={section.id} className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-xl bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
+                    <SectionIcon className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {section.title}
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      {section.subtitle}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-slate-600 dark:text-slate-400">
+                  {section.badge}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {section.widgets.map((widget) => {
+                  const Icon = widget.icon;
+                  const isSelected = selectedPreview === widget.id;
+                  return (
+                    <div
+                      key={widget.id}
+                      onClick={() => {
+                        setSelectedPreview(widget.id);
+                        const previewEl = document.getElementById('widget-live-preview-box');
+                        if (previewEl) {
+                          previewEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }
+                      }}
+                      className={`p-4 rounded-3xl transition-all duration-200 cursor-pointer flex flex-col justify-between space-y-3 ${
+                        isSelected
+                          ? 'liquid-glass-card ring-2 ring-indigo-500 bg-indigo-500/[0.04] dark:bg-indigo-500/[0.08] shadow-lg scale-[1.01]'
+                          : 'liquid-glass-card hover:bg-black/[0.02] dark:hover:bg-white/[0.03] hover:scale-[1.01]'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className={`w-9 h-9 rounded-2xl flex items-center justify-center font-bold shrink-0 ${
+                              isSelected ? 'liquid-glass-accent text-white shadow-sm' : 'bg-black/5 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                            }`}>
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                                {widget.label}
+                              </h5>
+                              <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
+                                {widget.tag}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-400 shrink-0">
+                            {widget.sizeDesc}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                          {widget.description}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/10">
+                        <span className="text-[10px] text-slate-400">
+                          Android 8.0 - 15+ Native
+                        </span>
+                        <button
+                          type="button"
+                          className={`px-3 py-1 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
+                            isSelected
+                              ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                              : 'liquid-glass-btn text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Active Preview</span>
+                            </>
+                          ) : (
+                            <span>Preview Widget</span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Instructions Card for Home Screen */}
+        <div className="rounded-3xl p-5 liquid-glass-card liquid-specular space-y-2 bg-gradient-to-r from-sky-500/5 via-indigo-500/5 to-purple-500/5 border border-sky-500/20">
+          <div className="flex items-center gap-2 text-xs font-bold text-sky-600 dark:text-sky-400">
+            <Smartphone className="w-4 h-4" />
+            <span>How to Add Widgets to Android Home Screen</span>
+          </div>
+          <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-1 list-decimal list-inside pl-1 leading-relaxed">
+            <li>Return to your Android device Home Screen.</li>
+            <li>Touch and hold an empty space until the home screen options appear.</li>
+            <li>Tap <strong>Widgets</strong> in the bottom menu.</li>
+            <li>Find and tap <strong>ASCII Studio</strong>.</li>
+            <li>Touch and drag your preferred widget to where you want it on your screen.</li>
+            <li>Any styles, opacity, or colors chosen here apply automatically in real-time!</li>
+          </ol>
         </div>
       </div>
     </div>

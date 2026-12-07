@@ -12,7 +12,7 @@ describe('Multi-File PDF Batch Processing Suite', () => {
       const page = doc.addPage([400, 400]);
       page.drawText(`Document Page ${i}`);
       const bytes = await doc.save();
-      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+      const blob = new Blob([bytes as any], { type: 'application/pdf' });
       filesToPackage.push({
         fileName: `Document_${i}.pdf`,
         blob,

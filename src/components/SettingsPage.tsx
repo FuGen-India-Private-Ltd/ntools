@@ -5,6 +5,10 @@ import {
   requestOverlayPermissionNative,
   checkExactAlarmPermissionNative,
   requestExactAlarmPermissionNative,
+  openAutoStartSettingsNative,
+  requestBatteryOptimizationExemptionNative,
+  checkBatteryOptimizationExemptNative,
+  checkAllStartupPermissionsNative,
 } from '../lib/widgetSyncBridge';
 import {
   Settings,
@@ -16,6 +20,8 @@ import {
   RotateCcw,
   ShieldCheck,
   AlertTriangle,
+  Zap,
+  BatteryCharging,
 } from 'lucide-react';
 
 interface SettingsPageProps {
@@ -44,6 +50,8 @@ export function SettingsPage({
   const [savedBadge, setSavedBadge] = useState(false);
   const [overlayGranted, setOverlayGranted] = useState<boolean>(true);
   const [exactAlarmGranted, setExactAlarmGranted] = useState<boolean>(true);
+  const [deviceManufacturer, setDeviceManufacturer] = useState<string>('');
+  const [batteryExempt, setBatteryExempt] = useState<boolean>(true);
 
   // User preference toggle for On-Screen Popups (defaults to true)
   const [overlayEnabled, setOverlayEnabled] = useState<boolean>(() => {
@@ -55,6 +63,12 @@ export function SettingsPage({
     const exact = await checkExactAlarmPermissionNative();
     setOverlayGranted(overlay);
     setExactAlarmGranted(exact);
+    const isExempt = await checkBatteryOptimizationExemptNative();
+    setBatteryExempt(isExempt);
+    const startup = await checkAllStartupPermissionsNative();
+    if (startup.manufacturer && startup.manufacturer !== 'Unknown' && startup.manufacturer !== 'Browser') {
+      setDeviceManufacturer(startup.manufacturer);
+    }
   };
 
   useEffect(() => {
@@ -290,14 +304,68 @@ export function SettingsPage({
           </div>
         )}
 
-        {overlayEnabled && overlayGranted && exactAlarmGranted && (
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
-            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-            <span className="text-[11.5px] font-semibold">
-              System permission active. Alarms will pop up smoothly on top of all screens.
+      </div>
+
+      {/* 2b. Background Autostart & Battery Protection */}
+      <div className="rounded-3xl liquid-glass-card border border-black/10 dark:border-white/10 p-5 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2 pb-2 border-b border-black/5 dark:border-white/10">
+          <Zap className="w-4 h-4 text-amber-500" />
+          <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+            Background Autostart &amp; Battery
+          </h3>
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0 pr-2">
+            <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 block">
+              {deviceManufacturer ? `${deviceManufacturer} Autostart Screen` : 'OEM Autostart Screen'}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+              Opens your device's exact autostart menu directly to toggle nTools on
             </span>
           </div>
-        )}
+
+          <button
+            type="button"
+            onClick={async () => {
+              await openAutoStartSettingsNative();
+            }}
+            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+          >
+            Open Screen
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-2 border-t border-black/5 dark:border-white/5">
+          <div className="min-w-0 pr-2">
+            <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 block">
+              Unrestricted Battery
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+              Exempt from Android Doze mode sleep
+            </span>
+          </div>
+
+          {batteryExempt ? (
+            <span className="px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-xs font-bold border border-emerald-500/20 shrink-0">
+              ✓ Active
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                await requestBatteryOptimizationExemptionNative();
+                setTimeout(async () => {
+                  const b = await checkBatteryOptimizationExemptNative();
+                  setBatteryExempt(b);
+                }, 1000);
+              }}
+              className="px-3.5 py-1.5 rounded-xl liquid-glass-accent font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+            >
+              Allow
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 3. Navigation Dial Tutorial */}
@@ -323,7 +391,29 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* 4. Reset Settings */}
+      {/* 4. Legal, Terms & Offline Privacy */}
+      <div className="rounded-3xl liquid-glass-card border border-black/10 dark:border-white/10 p-5 space-y-3 shadow-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-500" />
+              <span>Terms of Service &amp; Privacy Policy</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              View legal terms, offline data guarantee, and Android permission guides.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('open-get-started'))}
+            className="px-3.5 py-1.5 rounded-xl liquid-glass-btn text-slate-800 dark:text-slate-200 font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+          >
+            Review Terms
+          </button>
+        </div>
+      </div>
+
+      {/* 5. Reset Settings */}
       <div className="pt-2 flex justify-end">
         <button
           type="button"

@@ -53,7 +53,7 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
         activeOverlayInstance = this;
         super.onCreate(savedInstanceState);
 
-        // Turn screen on and display cleanly over lock screen
+        // Turn screen on and display cleanly over lock screen without forcing keyguard unlock
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -262,6 +262,8 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
 
     private void performDismiss() {
         stopLocalFallbackSoundAndVibration();
+        AlarmReceiver.stopReceiverPlayback();
+        AlarmReceiver.releaseWakeLock();
 
         // Stop foreground service ringing & vibration
         AlarmService.stopAlarm(this);
@@ -269,6 +271,7 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
 
         // If one-time alarm, disable in preferences
         disableOneTimeAlarm(alarmId);
+        MainActivity.dispatchJsEvent("alarms-updated");
 
         try {
             android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -304,9 +307,12 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
 
     private void performSnooze(long delayMillis) {
         stopLocalFallbackSoundAndVibration();
+        AlarmReceiver.stopReceiverPlayback();
+        AlarmReceiver.releaseWakeLock();
         AlarmService.stopAlarm(this);
         cancelNotification();
         snoozeAlarm(delayMillis);
+        MainActivity.dispatchJsEvent("alarms-updated");
         finish();
     }
 
@@ -409,7 +415,7 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancel(AlarmService.NOTIFICATION_ID);
-                if (alarmId != null) nm.cancel(alarmId.hashCode());
+                if (alarmId != null) nm.cancel(alarmId.hashCode() & 0x7FFFFFFF);
             }
         } catch (Exception ignored) {}
     }
@@ -430,12 +436,12 @@ public class AlarmAlertOverlayActivity extends AppCompatActivity {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
 
-        PendingIntent pi = PendingIntent.getBroadcast(this, Math.abs((alarmId + "_snooze").hashCode()), intent, flags);
+        PendingIntent pi = PendingIntent.getBroadcast(this, (alarmId + "_snooze").hashCode() & 0x7FFFFFFF, intent, flags);
         long triggerAt = System.currentTimeMillis() + delayMillis;
 
         Intent showIntent = new Intent(this, MainActivity.class);
         showIntent.putExtra("route", "clock");
-        PendingIntent showPI = PendingIntent.getActivity(this, Math.abs((alarmId + "_snooze_show").hashCode()), showIntent, flags);
+        PendingIntent showPI = PendingIntent.getActivity(this, (alarmId + "_snooze_show").hashCode() & 0x7FFFFFFF, showIntent, flags);
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

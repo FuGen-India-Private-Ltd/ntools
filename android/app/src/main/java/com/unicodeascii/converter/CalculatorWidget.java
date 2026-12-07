@@ -26,6 +26,9 @@ public class CalculatorWidget extends AppWidgetProvider {
         super.onReceive(context, intent);
 
         if (ACTION_CALC_KEY.equals(intent.getAction())) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
             String key = intent.getStringExtra("key");
             if (key == null && intent.getData() != null) {
                 key = intent.getData().getQueryParameter("key");
@@ -288,6 +291,7 @@ public class CalculatorWidget extends AppWidgetProvider {
                 keyIntent.setPackage(context.getPackageName());
                 keyIntent.setData(Uri.parse("calc://key/" + i + "?key=" + Uri.encode(keys[i])));
                 keyIntent.putExtra("key", keys[i]);
+                WidgetSecurityHelper.secureIntent(context, keyIntent);
                 PendingIntent pi = PendingIntent.getBroadcast(context, 1000 + i, keyIntent, immutableFlags);
                 views.setOnClickPendingIntent(btnIds[i], pi);
             }

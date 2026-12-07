@@ -358,14 +358,31 @@ export async function convertDocxToPdf(
         if (imageFile) {
           try {
             const imgData = await imageFile.async('base64');
-            const format = imagePath.toLowerCase().endsWith('.png') ? 'PNG' : 'JPEG';
+            const isPng = imagePath.toLowerCase().endsWith('.png');
+            const format = isPng ? 'PNG' : 'JPEG';
+
+            // Extract explicit dimensions from <wp:extent> or <a:ext> (1 mm = 36000 EMUs)
+            let widthMm = 120;
+            let heightMm = 75;
+            const extentMatch =
+              blockXml.match(/<wp:extent\s+[^>]*cx="(\d+)"\s+cy="(\d+)"/i) ||
+              blockXml.match(/<a:ext\s+[^>]*cx="(\d+)"\s+cy="(\d+)"/i);
+            if (extentMatch) {
+              const cx = parseInt(extentMatch[1], 10);
+              const cy = parseInt(extentMatch[2], 10);
+              if (!isNaN(cx) && !isNaN(cy) && cx > 0 && cy > 0) {
+                widthMm = Math.max(15, Math.min(170, cx / 36000));
+                heightMm = Math.max(10, Math.min(220, cy / 36000));
+              }
+            }
+
             elements.push({
               type: 'image',
               image: {
-                dataUrl: `data:image/${format.toLowerCase()};base64,${imgData}`,
+                dataUrl: `data:image/${isPng ? 'png' : 'jpeg'};base64,${imgData}`,
                 format,
-                widthMm: 120,
-                heightMm: 75,
+                widthMm,
+                heightMm,
               },
             });
             imageCount++;
@@ -491,38 +508,102 @@ export async function convertDocxToPdf(
 
       const availableWidth = contentWidth - bulletIndent;
 
-      // Group paragraph text and calculate wrapped lines
+      // Collect styled words across all runs in this paragraph for unified horizontal flow
+      interface StyledWord {
+        text: string;
+        isBold: boolean;
+        isItalic: boolean;
+        fontSize: number;
+        color: [number, number, number];
+        width: number;
+      }
+
+      const words: StyledWord[] = [];
+      let maxFontSizeInPara = p.isHeading ? (p.headingLevel === 1 ? 17 : p.headingLevel === 2 ? 14 : 12) : 10.5;
+
       p.runs.forEach((run) => {
-        if (!run.text.trim()) return;
-
-        pdf.setFont(defaultFont, run.isBold && run.isItalic ? 'bolditalic' : run.isBold ? 'bold' : run.isItalic ? 'italic' : defaultStyle);
+        if (!run.text) return;
+        const fontStyle = run.isBold && run.isItalic ? 'bolditalic' : run.isBold ? 'bold' : run.isItalic ? 'italic' : defaultStyle;
+        pdf.setFont(defaultFont, fontStyle);
         pdf.setFontSize(run.fontSize);
-        pdf.setTextColor(...run.color);
+        if (run.fontSize > maxFontSizeInPara) maxFontSizeInPara = run.fontSize;
 
-        const safeText = safePdfAsciiText(run.text);
-        const wrappedLines = pdf.splitTextToSize(safeText, availableWidth);
-        const lineH = Math.max(4.5, (run.fontSize * 0.3528) * 1.35);
+        const safeRunText = safePdfAsciiText(run.text);
+        const parts = safeRunText.split(/(\s+)/);
+        parts.forEach((part) => {
+          if (!part) return;
+          const w = pdf.getTextWidth(part);
+          words.push({
+            text: part,
+            isBold: run.isBold,
+            isItalic: run.isItalic,
+            fontSize: run.fontSize,
+            color: run.color,
+            width: w,
+          });
+        });
+      });
 
-        wrappedLines.forEach((line: string) => {
+      if (words.length > 0) {
+        const lineH = Math.max(4.5, (maxFontSizeInPara * 0.3528) * 1.35);
+
+        // Group words into lines based on availableWidth
+        const lines: StyledWord[][] = [];
+        let currentLine: StyledWord[] = [];
+        let currentLineWidth = 0;
+
+        for (const word of words) {
+          if (currentLine.length === 0 && /^\s+$/.test(word.text)) {
+            continue;
+          }
+
+          if (currentLineWidth + word.width > availableWidth && currentLine.length > 0) {
+            while (currentLine.length > 0 && /^\s+$/.test(currentLine[currentLine.length - 1].text)) {
+              currentLineWidth -= currentLine.pop()!.width;
+            }
+            lines.push(currentLine);
+            currentLine = [];
+            currentLineWidth = 0;
+            if (/^\s+$/.test(word.text)) continue;
+          }
+
+          currentLine.push(word);
+          currentLineWidth += word.width;
+        }
+
+        if (currentLine.length > 0) {
+          lines.push(currentLine);
+        }
+
+        // Render each line
+        lines.forEach((line) => {
           if (currentY + lineH > pageHeight - marginBottom) {
             pdf.addPage(format, orientation);
             pageNumber++;
             currentY = marginTop;
           }
 
-          let textX = marginLeft + bulletIndent;
+          const totalLineW = line.reduce((sum, w) => sum + w.width, 0);
+          let startX = marginLeft + bulletIndent;
           if (p.align === 'center') {
-            const lineWidth = pdf.getTextWidth(line);
-            textX = marginLeft + bulletIndent + (availableWidth - lineWidth) / 2;
+            startX = marginLeft + bulletIndent + Math.max(0, (availableWidth - totalLineW) / 2);
           } else if (p.align === 'right') {
-            const lineWidth = pdf.getTextWidth(line);
-            textX = marginLeft + bulletIndent + (availableWidth - lineWidth);
+            startX = marginLeft + bulletIndent + Math.max(0, availableWidth - totalLineW);
           }
 
-          pdf.text(line, textX, currentY + lineH * 0.75);
+          let cursorX = startX;
+          line.forEach((word) => {
+            const fontStyle = word.isBold && word.isItalic ? 'bolditalic' : word.isBold ? 'bold' : word.isItalic ? 'italic' : defaultStyle;
+            pdf.setFont(defaultFont, fontStyle);
+            pdf.setFontSize(word.fontSize);
+            pdf.setTextColor(...word.color);
+            pdf.text(word.text, cursorX, currentY + lineH * 0.75);
+            cursorX += word.width;
+          });
+
           currentY += lineH;
         });
-      });
+      }
 
       currentY += p.spaceAfter;
       continue;

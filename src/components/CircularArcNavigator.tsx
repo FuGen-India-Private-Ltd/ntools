@@ -11,7 +11,6 @@ import {
   Layers,
   Settings,
   Mic,
-  Compass,
 } from 'lucide-react';
 
 export type AppModule =
@@ -25,7 +24,6 @@ export type AppModule =
   | 'calendar'
   | 'widgets'
   | 'recorder'
-  | 'compass'
   | 'settings';
 
 export interface ArcItem {
@@ -49,16 +47,6 @@ export const ARC_ITEMS: ArcItem[] = [
     accentGrad: 'from-cyan-500 via-blue-600 to-indigo-600',
     glowColor: 'rgba(6, 182, 212, 0.45)',
     glowHex: '#06b6d4',
-  },
-  {
-    id: 'converter',
-    labelEn: 'Sanka',
-    labelKn: 'ಸಂಕ',
-    icon: FileCode,
-    color: 'text-blue-500',
-    accentGrad: 'from-blue-500 via-indigo-600 to-violet-600',
-    glowColor: 'rgba(59, 130, 246, 0.45)',
-    glowHex: '#3b82f6',
   },
   {
     id: 'files',
@@ -107,7 +95,7 @@ export const ARC_ITEMS: ArcItem[] = [
     icon: Calculator,
     color: 'text-emerald-500',
     accentGrad: 'from-emerald-500 via-teal-600 to-emerald-700',
-    glowColor: 'rgba(16, 185, 129, 0.45)',
+    glowColor: 'rgba(160, 185, 129, 0.45)',
     glowHex: '#10b981',
   },
   {
@@ -141,16 +129,6 @@ export const ARC_ITEMS: ArcItem[] = [
     glowHex: '#e11d48',
   },
   {
-    id: 'compass',
-    labelEn: 'Compass',
-    labelKn: 'ದಿಕ್ಸೂಚಿ',
-    icon: Compass,
-    color: 'text-emerald-500',
-    accentGrad: 'from-emerald-500 via-teal-600 to-cyan-600',
-    glowColor: 'rgba(16, 185, 129, 0.45)',
-    glowHex: '#10b981',
-  },
-  {
     id: 'settings',
     labelEn: 'Settings',
     labelKn: 'ಸೆಟ್ಟಿಂಗ್ಸ್',
@@ -160,6 +138,16 @@ export const ARC_ITEMS: ArcItem[] = [
     glowColor: 'rgba(148, 163, 184, 0.45)',
     glowHex: '#94a3b8',
   },
+  {
+    id: 'converter',
+    labelEn: 'Sanka',
+    labelKn: 'ಸಂಕ',
+    icon: FileCode,
+    color: 'text-blue-500',
+    accentGrad: 'from-blue-500 via-indigo-600 to-violet-600',
+    glowColor: 'rgba(59, 130, 246, 0.45)',
+    glowHex: '#3b82f6',
+  },
 ];
 
 interface CircularArcNavigatorProps {
@@ -168,11 +156,7 @@ interface CircularArcNavigatorProps {
   lang: 'en' | 'kn';
 }
 
-// Spacing between icons and scrub sensitivity distance (calibrated for calm, buttery 120 FPS transitions)
-const ITEM_WIDTH = 56;
-const FIRST_SLIDE_THRESHOLD_PX = 32; // Distance to trigger initial tab transition on a single slide/swipe
-const CONTINUOUS_STEP_PX = 60;        // Additional distance required per subsequent tab during held continuous sliding
-const MIN_CONTINUOUS_STEP_INTERVAL_MS = 240; // Calm, buttery pacing between continuous tab changes ("smoothness, not fastness")
+const ITEM_WIDTH = 50;
 
 export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   activeModule,
@@ -196,16 +180,13 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
   const [isDragging, setIsDragging] = useState(false);
 
   const isDraggingRef = useRef(false);
+  const hasDraggedRef = useRef(false);
   const startXRef = useRef<number>(0);
   const lastClientXRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
   const velocityXRef = useRef<number>(0);
+  const lastWheelTimeRef = useRef<number>(0);
 
-  // Gesture pacing: differentiates a single slide/flick from continuous held sliding
-  const hasShiftedInitialTabRef = useRef(false);
-  const totalStepsShiftedRef = useRef<number>(0);
-  const lastStepTimeRef = useRef<number>(0);
-  const continuousAccumulatorRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
 
   // Instant zero-jump keyboard avoidance
@@ -216,23 +197,47 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
       : 800
   );
 
+  // Reset keyboard state whenever active module changes
   useEffect(() => {
-    // 0. Synchronous touchstart capture listener on inputs: fires BEFORE keyboard or layout begins
-    const handleGlobalTouchStart = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
-          target.getAttribute('contenteditable') === 'true')
-      ) {
+    document.body.classList.remove('keyboard-open');
+    setIsKeyboardOpen(false);
+  }, [activeModule]);
+
+  useEffect(() => {
+    const isInputElementFocused = () => {
+      const active = document.activeElement as HTMLElement | null;
+      return !!(
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.isContentEditable ||
+          active.getAttribute('contenteditable') === 'true')
+      );
+    };
+
+    const updateKeyboardStatus = () => {
+      const vv = window.visualViewport;
+      const currentH = vv ? vv.height : window.innerHeight;
+      if (currentH > maxRecordedHeightRef.current) {
+        maxRecordedHeightRef.current = currentH;
+      }
+      const isFocused = isInputElementFocused();
+      const heightDeficit = maxRecordedHeightRef.current - currentH;
+
+      // If an input/textarea is currently focused, or height is reduced by > 140px, the soft keyboard is OPEN!
+      const shouldHide = isFocused || heightDeficit > 140;
+
+      if (shouldHide) {
         document.body.classList.add('keyboard-open');
         setIsKeyboardOpen(true);
+      } else {
+        document.body.classList.remove('keyboard-open');
+        setIsKeyboardOpen(false);
       }
     };
 
-    // 1. Synchronous focusin listener: fires on the exact millisecond user taps an input
+    let focusOutTimer: any = null;
+
     const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -245,72 +250,43 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
         document.body.classList.add('keyboard-open');
         setIsKeyboardOpen(true);
       }
+      setTimeout(updateKeyboardStatus, 50);
+      setTimeout(updateKeyboardStatus, 180);
+      setTimeout(updateKeyboardStatus, 350);
     };
 
-    let focusOutTimer: any = null;
     const handleFocusOut = () => {
       if (focusOutTimer) clearTimeout(focusOutTimer);
       focusOutTimer = setTimeout(() => {
-        const active = document.activeElement as HTMLElement | null;
-        const isStillInput =
-          active &&
-          (active.tagName === 'INPUT' ||
-            active.tagName === 'TEXTAREA' ||
-            active.isContentEditable ||
-            active.getAttribute('contenteditable') === 'true');
-        if (!isStillInput) {
-          const currentH = window.visualViewport?.height || window.innerHeight;
-          // Only reveal navigator once viewport has actually expanded back to full size
-          if (currentH >= maxRecordedHeightRef.current - 60) {
-            document.body.classList.remove('keyboard-open');
-            setIsKeyboardOpen(false);
-          }
-        }
+        updateKeyboardStatus();
       }, 100);
     };
 
-    // 2. High-precision visualViewport resize listener (Android 11-15 Chrome engine)
     const handleViewport = () => {
-      const currentH = window.visualViewport?.height || window.innerHeight;
-      if (currentH > maxRecordedHeightRef.current) {
-        maxRecordedHeightRef.current = currentH;
-      }
-      const diff = maxRecordedHeightRef.current - currentH;
-      if (diff > 140) {
-        // Keyboard is up
-        document.body.classList.add('keyboard-open');
-        setIsKeyboardOpen(true);
-      } else if (diff < 60) {
-        // Viewport restored to full screen: keyboard is closed
-        const active = document.activeElement as HTMLElement | null;
-        const isStillInput =
-          active &&
-          (active.tagName === 'INPUT' ||
-            active.tagName === 'TEXTAREA' ||
-            active.isContentEditable);
-        if (!isStillInput) {
-          document.body.classList.remove('keyboard-open');
-          setIsKeyboardOpen(false);
-        }
-      }
+      updateKeyboardStatus();
     };
 
-    // 3. Native Android bridge events from MainActivity layout observer
     const onNativeKbdShow = () => {
       document.body.classList.add('keyboard-open');
       setIsKeyboardOpen(true);
     };
+
     const onNativeKbdHide = () => {
-      setTimeout(() => {
-        const currentH = window.visualViewport?.height || window.innerHeight;
-        if (currentH >= maxRecordedHeightRef.current - 60) {
-          document.body.classList.remove('keyboard-open');
-          setIsKeyboardOpen(false);
-        }
-      }, 50);
+      document.body.classList.remove('keyboard-open');
+      setIsKeyboardOpen(false);
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+        active.blur();
+      }
+      setTimeout(updateKeyboardStatus, 60);
+      setTimeout(updateKeyboardStatus, 200);
     };
 
-    window.addEventListener('touchstart', handleGlobalTouchStart, { capture: true, passive: true });
+    const onResetKeyboard = () => {
+      document.body.classList.remove('keyboard-open');
+      setIsKeyboardOpen(false);
+    };
+
     window.addEventListener('focusin', handleFocusIn, true);
     window.addEventListener('focusout', handleFocusOut, true);
     window.addEventListener('resize', handleViewport);
@@ -319,10 +295,10 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
     }
     window.addEventListener('native-keyboard-show', onNativeKbdShow);
     window.addEventListener('native-keyboard-hide', onNativeKbdHide);
+    window.addEventListener('app-reset-keyboard', onResetKeyboard);
 
     return () => {
       if (focusOutTimer) clearTimeout(focusOutTimer);
-      window.removeEventListener('touchstart', handleGlobalTouchStart, { capture: true });
       window.removeEventListener('focusin', handleFocusIn, true);
       window.removeEventListener('focusout', handleFocusOut, true);
       window.removeEventListener('resize', handleViewport);
@@ -331,43 +307,23 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
       }
       window.removeEventListener('native-keyboard-show', onNativeKbdShow);
       window.removeEventListener('native-keyboard-hide', onNativeKbdHide);
+      window.removeEventListener('app-reset-keyboard', onResetKeyboard);
     };
   }, []);
 
-  // Pending commit timer to avoid unmounting/mounting full pages rapidly while finger is moving
-  const pendingCommitTimerRef = useRef<any>(null);
-
-  const commitModuleChange = (modId: AppModule, immediate = false) => {
+  const commitModuleChange = (modId: AppModule) => {
     setLocalActiveModule(modId);
-    if (pendingCommitTimerRef.current) {
-      clearTimeout(pendingCommitTimerRef.current);
-      pendingCommitTimerRef.current = null;
-    }
-    if (immediate) {
-      onSelectModule(modId);
-    } else {
-      // While dragging, ONLY commit the heavy page unmount/mount if the finger pauses for 400ms
-      pendingCommitTimerRef.current = setTimeout(() => {
-        onSelectModule(modId);
-      }, 400);
-    }
+    onSelectModule(modId);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pendingCommitTimerRef.current) {
-      clearTimeout(pendingCommitTimerRef.current);
-      pendingCommitTimerRef.current = null;
-    }
     isDraggingRef.current = true;
+    hasDraggedRef.current = false;
     setIsDragging(true);
     startXRef.current = e.clientX;
     lastClientXRef.current = e.clientX;
     lastTimeRef.current = performance.now();
     velocityXRef.current = 0;
-    hasShiftedInitialTabRef.current = false;
-    totalStepsShiftedRef.current = 0;
-    lastStepTimeRef.current = performance.now();
-    continuousAccumulatorRef.current = 0;
     setDragOffsetPx(0);
   };
 
@@ -382,72 +338,16 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
     lastTimeRef.current = now;
 
     const totalTravel = e.clientX - startXRef.current;
-    if (Math.abs(totalTravel) > 8) {
+    if (Math.abs(totalTravel) > 6) {
+      hasDraggedRef.current = true;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch (_) {}
     }
 
-    // 1. Initial slide: exactly 1 tab transition per single slide stroke
-    if (!hasShiftedInitialTabRef.current) {
-      if (totalTravel <= -FIRST_SLIDE_THRESHOLD_PX) {
-        // Slide left: advance 1 tab forward
-        const newIdx = (activeIdxRef.current + 1) % numItems;
-        activeIdxRef.current = newIdx;
-        totalStepsShiftedRef.current += 1;
-        hasShiftedInitialTabRef.current = true;
-        lastStepTimeRef.current = now;
-        continuousAccumulatorRef.current = 0;
-        commitModuleChange(ARC_ITEMS[newIdx].id, false);
-        if (navigator.vibrate) navigator.vibrate(10);
-      } else if (totalTravel >= FIRST_SLIDE_THRESHOLD_PX) {
-        // Slide right: retreat 1 tab backward
-        const newIdx = (activeIdxRef.current - 1 + numItems) % numItems;
-        activeIdxRef.current = newIdx;
-        totalStepsShiftedRef.current -= 1;
-        hasShiftedInitialTabRef.current = true;
-        lastStepTimeRef.current = now;
-        continuousAccumulatorRef.current = 0;
-        commitModuleChange(ARC_ITEMS[newIdx].id, false);
-        if (navigator.vibrate) navigator.vibrate(10);
-      }
-    } else {
-      // 2. Continuous sliding: held continuous dragging steps through multiple tabs smoothly
-      continuousAccumulatorRef.current += dx;
-      const elapsedSinceLastStep = now - lastStepTimeRef.current;
-
-      // Pacing: requires deliberate distance AND elapsed time interval for calm, smooth 120 FPS transitions
-      if (
-        continuousAccumulatorRef.current <= -CONTINUOUS_STEP_PX &&
-        elapsedSinceLastStep >= MIN_CONTINUOUS_STEP_INTERVAL_MS
-      ) {
-        const newIdx = (activeIdxRef.current + 1) % numItems;
-        activeIdxRef.current = newIdx;
-        totalStepsShiftedRef.current += 1;
-        continuousAccumulatorRef.current = 0;
-        lastStepTimeRef.current = now;
-        commitModuleChange(ARC_ITEMS[newIdx].id, false);
-        if (navigator.vibrate) navigator.vibrate(10);
-      } else if (
-        continuousAccumulatorRef.current >= CONTINUOUS_STEP_PX &&
-        elapsedSinceLastStep >= MIN_CONTINUOUS_STEP_INTERVAL_MS
-      ) {
-        const newIdx = (activeIdxRef.current - 1 + numItems) % numItems;
-        activeIdxRef.current = newIdx;
-        totalStepsShiftedRef.current -= 1;
-        continuousAccumulatorRef.current = 0;
-        lastStepTimeRef.current = now;
-        commitModuleChange(ARC_ITEMS[newIdx].id, false);
-        if (navigator.vibrate) navigator.vibrate(10);
-      }
-    }
-
-    // Direct 1:1 mathematical continuity: zero pop, zero snap-jumps across tab transitions
-    const continuousOffset = totalTravel + totalStepsShiftedRef.current * ITEM_WIDTH;
-
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
-      setDragOffsetPx(continuousOffset);
+      setDragOffsetPx(totalTravel);
     });
   };
 
@@ -462,151 +362,160 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     setIsDragging(false);
 
-    if (pendingCommitTimerRef.current) {
-      clearTimeout(pendingCommitTimerRef.current);
-      pendingCommitTimerRef.current = null;
-    }
-
     const totalTravel = e.clientX - startXRef.current;
+    const velocity = velocityXRef.current;
 
-    // "one slide, one movement": If user performed a single flick/swipe without continuous holding
-    if (!hasShiftedInitialTabRef.current) {
-      const isFlick = Math.abs(velocityXRef.current) > 0.22 || Math.abs(totalTravel) > 14;
-      if (isFlick) {
-        const step = totalTravel < 0 || velocityXRef.current < -0.22 ? 1 : -1;
-        const newIdx = (activeIdxRef.current + step + numItems * 100) % numItems;
-        activeIdxRef.current = newIdx;
-        commitModuleChange(ARC_ITEMS[newIdx].id, true);
-        if (navigator.vibrate) navigator.vibrate(10);
-        setDragOffsetPx(0);
-        return;
-      }
+    let step = 0;
+    if (Math.abs(velocity) > 0.25) {
+      step = velocity < 0 ? 1 : -1;
+    } else if (Math.abs(totalTravel) >= 18) {
+      step =
+        totalTravel < 0
+          ? Math.round(Math.abs(totalTravel) / ITEM_WIDTH)
+          : -Math.round(Math.abs(totalTravel) / ITEM_WIDTH);
+      if (step === 0) step = totalTravel < 0 ? 1 : -1;
     }
 
-    // Immediately commit whatever item is currently centered
-    const finalMod = ARC_ITEMS[activeIdxRef.current].id;
-    commitModuleChange(finalMod, true);
+    if (step !== 0) {
+      const newIdx = (activeIdxRef.current + step + numItems * 100) % numItems;
+      activeIdxRef.current = newIdx;
+      commitModuleChange(ARC_ITEMS[newIdx].id);
+      if (navigator.vibrate) navigator.vibrate(10);
+    }
     setDragOffsetPx(0);
+    setTimeout(() => {
+      hasDraggedRef.current = false;
+    }, 100);
   };
 
   return (
     <div
-      className={`arc-navigator-bar fixed bottom-5 sm:bottom-6 left-1/2 -translate-x-1/2 pb-[env(safe-area-inset-bottom,12px)] z-30 select-none touch-none flex flex-col items-center pointer-events-auto ${
-        isKeyboardOpen
-          ? 'keyboard-hidden'
-          : 'opacity-100 translate-y-0'
+      className={`arc-navigator-bar fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 pb-[env(safe-area-inset-bottom,4px)] z-40 select-none touch-none flex flex-col items-center pointer-events-auto transition-all duration-200 ${
+        isKeyboardOpen ? 'keyboard-hidden pointer-events-none' : 'opacity-100 translate-y-0'
       }`}
+      style={{
+        display: isKeyboardOpen ? 'none' : 'flex',
+      }}
     >
-      {/* Sleek Obsidian Glass Sliding Dock with Multi-Tone Luminous Glass Border */}
+      {/* Sleek Solid Jet Black Floating Navigation Island */}
       <div
-        className="relative w-[304px] sm:w-[344px] h-[70px] px-3 rounded-[35px] liquid-glass-arc-dock flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-[border-color,box-shadow] duration-300"
+        className="relative w-[304px] sm:w-[344px] h-[68px] sm:h-[72px] rounded-full bg-black/95 dark:bg-black/95 border border-white/20 dark:border-white/20 flex items-center justify-center cursor-grab active:cursor-grabbing overflow-hidden shadow-2xl transition-all duration-200 touch-none"
         style={{
-          boxShadow: `0 24px 60px -10px rgba(0, 0, 0, 0.95), 0 0 32px -2px ${activeItem.glowHex}55, inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.50), inset 0 -2px 2px 0 rgba(0, 0, 0, 0.90)`,
-          borderColor: `${activeItem.glowHex}70`,
+          boxShadow:
+            '0 18px 44px -6px rgba(0, 0, 0, 0.85), inset 0 1px 1px 0 rgba(255, 255, 255, 0.25)',
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onWheel={(e) => {
+          const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+          if (Math.abs(delta) < 15) return;
+          const now = performance.now();
+          if (now - lastWheelTimeRef.current < 220) return;
+          lastWheelTimeRef.current = now;
+          const step = delta > 0 ? 1 : -1;
+          const newIdx = (activeIdxRef.current + step + numItems * 100) % numItems;
+          activeIdxRef.current = newIdx;
+          commitModuleChange(ARC_ITEMS[newIdx].id);
+          if (navigator.vibrate) navigator.vibrate(10);
+        }}
       >
-        {/* Precision Specular Top Rim Catch */}
-        <div className="absolute top-0 left-6 right-6 h-[1.5px] bg-gradient-to-r from-transparent via-white/65 to-transparent pointer-events-none rounded-full z-30" />
+        {/* Subtle Specular Top Rim */}
+        <div className="absolute top-0 left-8 right-8 h-[1.5px] bg-gradient-to-r from-transparent via-white/50 to-transparent pointer-events-none rounded-full z-30" />
 
-        {/* Precision Sub-Bevel Reflection */}
-        <div className="absolute top-[1.5px] left-12 right-12 h-[1px] bg-gradient-to-r from-transparent via-white/25 to-transparent pointer-events-none rounded-full z-30" />
+        {/* Center tactile slide indicator groove */}
+        <div className="absolute bottom-1.5 w-8 h-1 rounded-full bg-white/20 pointer-events-none z-10" />
 
-        {/* Precision Bottom Shadow Edge */}
-        <div className="absolute bottom-0 left-8 right-8 h-[1px] bg-gradient-to-r from-transparent via-black/60 to-transparent pointer-events-none rounded-full z-30" />
-        {/* 1:1 Smooth Continuous Sliding Carousel */}
+        {/* Smooth Horizontal Carousel Track: Centered vertically and clustered in the middle */}
         {ARC_ITEMS.map((item, i) => {
           const Icon = item.icon;
           const label = lang === 'kn' ? item.labelKn : item.labelEn;
 
-          // Shortest angular index distance to active item
           let diff = i - activeIdx;
           if (diff > numItems / 2) diff -= numItems;
           if (diff < -numItems / 2) diff += numItems;
 
           const distPx = diff * ITEM_WIDTH + dragOffsetPx;
           const absDist = Math.abs(distPx);
-          const isVisible = absDist <= 145;
+          const maxVisibleDist = 136;
+          const isVisible = absDist <= maxVisibleDist;
 
-          // Pure continuous trigonometric curves: ZERO piecewise discontinuities
-          const progress = Math.min(1, absDist / 140);
+          // Smooth continuous cosine decay reaching zero at the edge
+          const progress = Math.min(1, absDist / 130);
           const cosFactor = Math.cos((progress * Math.PI) / 2);
-          const scale = 0.70 + 0.45 * cosFactor;
-          const opacity = isVisible ? Math.max(0.28, Math.pow(cosFactor, 1.3)) : 0;
-
-          // Gentle optical elevation arc curve
-          const y = Math.pow(distPx / 115, 2) * 3.5;
-
-          // Smooth continuous center blending factor
-          const centerFactor = Math.max(0, 1 - absDist / 36);
-          const isCenter = absDist < ITEM_WIDTH * 0.45;
+          const scale = 0.78 + 0.30 * cosFactor;
+          const opacity = isVisible ? Math.pow(cosFactor, 1.3) : 0;
+          const centerFactor = Math.max(0, 1 - absDist / 26);
+          const isCenter = absDist < ITEM_WIDTH * 0.42;
 
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => {
-                commitModuleChange(item.id, true);
+                if (hasDraggedRef.current) return;
+                commitModuleChange(item.id);
                 if (navigator.vibrate) navigator.vibrate(10);
               }}
               style={{
-                transform: `translate3d(${distPx}px, ${y}px, 0) scale(${scale})`,
+                transform: `translate3d(${distPx}px, -50%, 0) scale(${scale})`,
                 opacity,
-                pointerEvents: isVisible ? 'auto' : 'none',
+                pointerEvents: isVisible && opacity > 0.15 ? 'auto' : 'none',
                 zIndex: isCenter ? 20 : isVisible ? 10 : 0,
                 willChange: 'transform, opacity',
                 transition: isDragging
                   ? 'none'
-                  : 'transform 0.38s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.28s ease-out',
+                  : 'transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease-out',
               }}
-              className="absolute top-1 flex flex-col items-center gap-1 select-none active:scale-95 cursor-pointer"
+              className="absolute top-1/2 flex flex-col items-center justify-center gap-1 select-none active:scale-95 cursor-pointer touch-manipulation"
               title={label}
             >
               <div
-                className="relative w-11 h-11 rounded-2xl flex items-center justify-center overflow-hidden border shadow-sm"
+                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center overflow-hidden border transition-all"
                 style={{
-                  borderColor: isCenter ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.12)',
+                  borderColor: isCenter ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.15)',
                   boxShadow: isCenter
-                    ? `0 8px 24px -2px ${item.glowHex}60, inset 0 1.5px 2px rgba(255, 255, 255, 0.7)`
+                    ? `0 6px 18px -2px ${item.glowHex}60, inset 0 1.5px 2px rgba(255, 255, 255, 0.6)`
                     : 'none',
                 }}
               >
-                {/* Idle glass background */}
+                {/* Idle background */}
                 <div
-                  className="absolute inset-0 bg-white/[0.08] dark:bg-white/[0.09]"
+                  className="absolute inset-0 bg-white/10"
                   style={{ opacity: 1 - centerFactor }}
                 />
 
-                {/* Active vibrant gradient background (smoothly cross-faded by centerFactor) */}
+                {/* Active vibrant gradient */}
                 <div
-                  className={`absolute inset-0 bg-gradient-to-b ${item.accentGrad}`}
+                  className={`absolute inset-0 bg-gradient-to-tr ${item.accentGrad}`}
                   style={{ opacity: centerFactor }}
                 />
 
-                {/* Icon with smooth optical scale */}
+                {/* Icon */}
                 <div
-                  className="relative z-10 w-5 h-5 flex items-center justify-center transition-transform duration-100"
+                  className="relative z-10 w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center transition-transform duration-100"
                   style={{
-                    transform: `scale(${0.90 + 0.22 * centerFactor})`,
-                    color: centerFactor > 0.4 ? '#ffffff' : '#cbd5e1',
+                    transform: `scale(${0.92 + 0.18 * centerFactor})`,
                   }}
                 >
-                  <Icon className="w-5 h-5 stroke-[2.2]" />
+                  <Icon
+                    className={`w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2] ${
+                      centerFactor > 0.4 ? 'text-white' : 'text-slate-300 dark:text-slate-400'
+                    }`}
+                  />
                 </div>
               </div>
 
-              {/* Label with smooth opacity fade */}
+              {/* Label: Comfortably spaced inside the dock, well clear of the bottom border */}
               <div
-                className="flex items-center justify-center"
+                className="h-3 flex items-center justify-center overflow-hidden"
                 style={{
-                  opacity: Math.max(0, 1 - absDist / 28),
+                  opacity: Math.max(0, 1 - absDist / 20),
                   pointerEvents: isCenter ? 'auto' : 'none',
                 }}
               >
-                <span className="text-[10.5px] font-black tracking-tight text-white drop-shadow-sm whitespace-nowrap">
+                <span className="text-[9.5px] font-black tracking-tight text-white drop-shadow-sm whitespace-nowrap">
                   {label}
                 </span>
               </div>

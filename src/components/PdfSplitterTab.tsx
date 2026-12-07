@@ -35,6 +35,7 @@ export function PdfSplitterTab({ onEditInEditor }: PdfSplitterTabProps = {}) {
     if (!e.target.files || e.target.files.length === 0) return;
 
     const f = e.target.files[0];
+    e.target.value = '';
     if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) {
       setErrorMsg('Please select a valid PDF document.');
       return;

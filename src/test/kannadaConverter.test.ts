@@ -89,5 +89,22 @@ describe('Comprehensive Multi-Font Kannada Converter & Engine Suite', () => {
       expect(res2.outputText).toBe('PÀ£ÀßqÀ £ÁqÀÄ');
       expect(res2.effectiveMode).toBe('unicode-to-nudi');
     });
+
+    it('performs explicit conversions when chosen by the user (no auto)', () => {
+      // 1. Explicit Nudi to Unicode
+      const nudiRes = convertKannadaText('PÀ£ÀßqÀ £ÁqÀÄ', 'nudi-to-unicode');
+      expect(nudiRes.outputText).toBe('ಕನ್ನಡ ನಾಡು');
+      expect(nudiRes.effectiveMode).toBe('nudi-to-unicode');
+
+      // 2. Explicit Unicode to Nudi
+      const uniRes = convertKannadaText('ಕನ್ನಡ ನಾಡು', 'unicode-to-nudi');
+      expect(uniRes.outputText).toBe('PÀ£ÀßqÀ £ÁqÀÄ');
+      expect(uniRes.effectiveMode).toBe('unicode-to-nudi');
+
+      // 3. Explicit Shree-Lipi to Unicode
+      const shreeRes = convertKannadaText('\u0041 \u0042', 'shree-to-unicode');
+      expect(shreeRes.outputText).toBe('ಅ ಆ');
+      expect(shreeRes.effectiveMode).toBe('shree-to-unicode');
+    });
   });
 });

@@ -35,6 +35,20 @@ public class CalendarWidget extends AppWidgetProvider {
         }
     }
 
+    public static void updateAllWidgets(Context context) {
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            if (manager != null) {
+                int[] ids = manager.getAppWidgetIds(new android.content.ComponentName(context, CalendarWidget.class));
+                if (ids != null && ids.length > 0) {
+                    for (int id : ids) {
+                        updateAppWidget(context, manager, id);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
     public static void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
         try {
             RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_calendar);

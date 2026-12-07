@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { toLocalISODate } from '../lib/calendarStorage';
 import {
   getStoredTasks,
   saveStoredTasks,
@@ -16,8 +17,11 @@ describe('Tasks Storage & Engine Tests', () => {
   });
 
   it('correctly categorizes due date badges', () => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const today = new Date();
+    const todayStr = toLocalISODate(today);
+    const tomorrowDate = new Date(today);
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+    const tomorrowStr = toLocalISODate(tomorrowDate);
     const pastStr = '2020-01-01';
 
     const todayBadge = getDueDateBadge(todayStr);

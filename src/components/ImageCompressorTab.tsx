@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   OutputImageFormat,
   CompressedImageItem,
@@ -40,6 +40,15 @@ export function ImageCompressorTab() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Revoke preview URLs on unmount or when compressed items change
+  useEffect(() => {
+    return () => {
+      compressedItems.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, [compressedItems]);
+
   const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -50,6 +59,9 @@ export function ImageCompressorTab() {
   const handleFilesSelected = (files: File[]) => {
     const validFiles = files.filter((f) => f.type.startsWith('image/'));
     if (validFiles.length === 0) return;
+    compressedItems.forEach((item) => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
     setSelectedFiles(validFiles);
     setCompressedItems([]);
   };

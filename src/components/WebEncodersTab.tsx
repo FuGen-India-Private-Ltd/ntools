@@ -30,11 +30,11 @@ export const WebEncodersTab: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Tool Selector */}
-      <div className="flex items-center gap-1.5 p-1 rounded-2xl liquid-glass-dock border border-black/10 dark:border-white/15 shadow-sm overflow-x-auto">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl liquid-glass-dock border border-black/10 dark:border-white/15 shadow-sm">
         <button
           type="button"
           onClick={() => setActiveTool('html')}
-          className={`flex-1 min-w-[120px] px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition ${
+          className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition ${
             activeTool === 'html'
               ? 'liquid-glass-accent shadow-sm'
               : 'text-black/60 dark:text-white/60 hover:text-black dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5'

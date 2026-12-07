@@ -562,6 +562,100 @@ class AlarmSoundEngine {
     this.triggerDigitalSirenCycle();
   }
 
+  private ambientSource: any = null;
+  private ambientGain: GainNode | null = null;
+
+  stopAmbientFocus() {
+    try {
+      if (this.ambientGain) {
+        const ctx = this.getContext();
+        this.ambientGain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
+      }
+      setTimeout(() => {
+        if (this.ambientSource) {
+          try {
+            this.ambientSource.stop?.();
+            this.ambientSource.disconnect?.();
+          } catch (_) {}
+          this.ambientSource = null;
+        }
+        if (this.ambientGain) {
+          try {
+            this.ambientGain.disconnect();
+          } catch (_) {}
+          this.ambientGain = null;
+        }
+      }, 250);
+    } catch (e) {
+      console.warn('stopAmbientFocus error:', e);
+    }
+  }
+
+  playAmbientFocus(type: 'whitenoise' | 'rain' | 'binaural' | 'none') {
+    this.stopAmbientFocus();
+    if (type === 'none') return;
+    try {
+      const ctx = this.getContext();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const now = ctx.currentTime;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.07, now + 0.4);
+      gain.connect(ctx.destination);
+      this.ambientGain = gain;
+
+      if (type === 'binaural') {
+        // Binaural 432Hz Calm Alpha/Theta Flow
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        osc1.type = 'sine';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(432, now);
+        osc2.frequency.setValueAtTime(437, now); // 5Hz Theta brainwave focus differential
+        osc1.connect(gain);
+        osc2.connect(gain);
+        osc1.start(now);
+        osc2.start(now);
+        this.ambientSource = {
+          stop: () => {
+            try { osc1.stop(); osc2.stop(); } catch (_) {}
+          },
+          disconnect: () => {
+            try { osc1.disconnect(); osc2.disconnect(); } catch (_) {}
+          }
+        };
+      } else {
+        // Synthesize 4 seconds of looping pink/brown noise
+        const bufferSize = Math.floor(ctx.sampleRate * 3.5);
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        let lastOut = 0.0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          lastOut = (lastOut + 0.02 * white) / 1.02;
+          data[i] = lastOut * 3.2;
+        }
+        const noiseNode = ctx.createBufferSource();
+        noiseNode.buffer = buffer;
+        noiseNode.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(type === 'rain' ? 600 : 1100, now);
+        filter.Q.setValueAtTime(type === 'rain' ? 1.4 : 0.4, now);
+
+        noiseNode.connect(filter);
+        filter.connect(gain);
+        noiseNode.start(now);
+        this.ambientSource = noiseNode;
+      }
+    } catch (e) {
+      console.warn('playAmbientFocus error:', e);
+    }
+  }
+
   // Play full continuous looping alarm sound or user custom music
   playAlarm(soundType: BuiltinAlarmSound = 'twin_bell', customDataUrl?: string, soundId?: string) {
     this.stopCurrentAlarm();

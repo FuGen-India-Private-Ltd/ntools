@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   ImageToPdfItem,
   ImageToPdfOptions,
@@ -55,6 +55,15 @@ export function ImageToPdfConverter({ onEditInEditor }: ImageToPdfConverterProps
   const [marginMm, setMarginMm] = useState<number>(5);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Cleanup preview URLs on unmount or when items change
+  useEffect(() => {
+    return () => {
+      items.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, [items]);
 
   const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();

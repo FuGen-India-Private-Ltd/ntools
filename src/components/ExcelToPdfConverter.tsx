@@ -253,13 +253,16 @@ export function ExcelToPdfConverter({ onEditInEditor }: ExcelToPdfConverterProps
 
       for (const item of readyItems) {
         const docBytes = await item.resultBlob!.arrayBuffer();
-        const subDoc = await PDFDocument.load(docBytes);
+        const subDoc = await PDFDocument.load(docBytes, {
+          ignoreEncryption: true,
+          throwOnInvalidObject: false,
+        });
         const copiedPages = await mergedDoc.copyPages(subDoc, subDoc.getPageIndices());
         copiedPages.forEach((p) => mergedDoc.addPage(p));
       }
 
       const mergedBytes = await mergedDoc.save();
-      const mergedBlob = new Blob([mergedBytes.buffer as ArrayBuffer], {
+      const mergedBlob = new Blob([mergedBytes as any], {
         type: 'application/pdf',
       });
       const mergedFileName = 'Merged_Spreadsheets.pdf';

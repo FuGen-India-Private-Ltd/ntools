@@ -23,28 +23,48 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "ntools_calendar_reminders";
     public static final String ACTION_DAILY_SCHEDULE_6AM = "com.unicodeascii.converter.ACTION_DAILY_SCHEDULE_6AM";
     public static final String ACTION_MARK_WISHED = "com.unicodeascii.converter.ACTION_MARK_WISHED";
+    public static final String ACTION_COMPLETE_EVENT = "com.unicodeascii.converter.ACTION_COMPLETE_EVENT";
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        String action = intent.getAction();
+        if (context == null || intent == null) return;
 
-        // 1. Morning 6:00 AM Daily Briefing
-        if (ACTION_DAILY_SCHEDULE_6AM.equals(action)) {
-            handleDailySchedule6AM(context);
-            // Re-schedule for next morning
-            BootReceiver.rescheduleAllCalendarReminders(context);
-            return;
+        android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        android.os.PowerManager.WakeLock wl = null;
+        if (pm != null) {
+            try {
+                wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ntools:cal_reminder_wake");
+                wl.acquire(10000L); // 10s maximum to guarantee notification posting
+            } catch (Exception ignored) {}
         }
 
-        // 2. Mark Birthday as Wished
-        if (ACTION_MARK_WISHED.equals(action)) {
-            String eventId = intent.getStringExtra("eventId");
-            handleMarkWished(context, eventId);
-            return;
-        }
+        try {
+            String action = intent.getAction();
 
-        // 3. Regular Event / Birthday / Prior-Day Notification
-        handleEventReminder(context, intent);
+            // 1. Morning 6:00 AM Daily Briefing
+            if (ACTION_DAILY_SCHEDULE_6AM.equals(action)) {
+                handleDailySchedule6AM(context);
+                // Re-schedule for next morning
+                BootReceiver.rescheduleAllCalendarReminders(context);
+                return;
+            }
+
+            // 2. Mark Event / Birthday as Complete or Wished
+            if (ACTION_COMPLETE_EVENT.equals(action) || ACTION_MARK_WISHED.equals(action)) {
+                String eventId = intent.getStringExtra("eventId");
+                handleCompleteEvent(context, eventId);
+                return;
+            }
+
+            // 3. Regular Event / Birthday / Prior-Day Notification
+            handleEventReminder(context, intent);
+        } finally {
+            if (wl != null && wl.isHeld()) {
+                try {
+                    wl.release();
+                } catch (Exception ignored) {}
+            }
+        }
     }
 
     private void handleDailySchedule6AM(Context context) {
@@ -85,15 +105,24 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
                 }
             } catch (Exception ignored) {}
 
-            // Check regional festival if none found
+            // Check fixed solar festival if none found
             int m = cal.get(Calendar.MONTH) + 1;
             int day = cal.get(Calendar.DAY_OF_MONTH);
             if (itemCount == 0) {
-                if (m == 9 && day == 13) {
-                    summary.append("🌟 Ganesh Chaturthi Festival\n");
-                    itemCount++;
-                } else if (m == 11 && day == 1) {
+                if (m == 11 && day == 1) {
                     summary.append("🌟 Kannada Rajyotsava (ಕರ್ನಾಟಕ ರಾಜ್ಯೋತ್ಸವ)\n");
+                    itemCount++;
+                } else if (m == 1 && day == 14) {
+                    summary.append("🌾 Makara Sankranti (ಎಳ್ಳು-ಬೆಲ್ಲ)\n");
+                    itemCount++;
+                } else if (m == 1 && day == 26) {
+                    summary.append("🇮🇳 Republic Day (ಗಣರಾಜ್ಯೋತ್ಸವ)\n");
+                    itemCount++;
+                } else if (m == 8 && day == 15) {
+                    summary.append("🇮🇳 Independence Day (ಸ್ವಾತಂತ್ರ್ಯ ದಿನ)\n");
+                    itemCount++;
+                } else if (m == 10 && day == 2) {
+                    summary.append("🕊️ Gandhi Jayanti (ಗಾಂಧಿ ಜಯಂತಿ)\n");
                     itemCount++;
                 }
             }
@@ -149,32 +178,42 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
         }
     }
 
-    private void handleMarkWished(Context context, String eventId) {
+    private void handleCompleteEvent(Context context, String eventId) {
         try {
             if (eventId != null) {
                 NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) {
-                    nm.cancel(eventId.hashCode());
+                    nm.cancel(eventId.hashCode() & 0x7FFFFFFF);
                 }
 
                 SharedPreferences prefs = context.getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
                 String eventsJson = prefs.getString(AppWidgetSyncPlugin.KEY_CALENDAR, "[]");
                 JSONArray arr = new JSONArray(eventsJson);
                 JSONArray updated = new JSONArray();
+                String todayIso = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date());
 
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject obj = arr.getJSONObject(i);
                     if (eventId.equals(obj.optString("id"))) {
-                        obj.put("isWished", true);
-                        obj.put("wishedDate", new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date()));
+                        String cat = obj.optString("category", "");
+                        if ("birthday".equalsIgnoreCase(cat)) {
+                            obj.put("isWished", true);
+                            obj.put("wishedDate", todayIso);
+                        } else {
+                            obj.put("isCompleted", true);
+                        }
                     }
                     updated.put(obj);
                 }
 
                 prefs.edit().putString(AppWidgetSyncPlugin.KEY_CALENDAR, updated.toString()).apply();
+                MainActivity.dispatchJsEvent("calendar-event-completed");
                 MainActivity.dispatchJsEvent("birthday-wished-updated");
+                try {
+                    CalendarWidget.updateAllWidgets(context);
+                } catch (Exception ignored) {}
             }
-            Toast.makeText(context, "Marked as Wished! 🎉", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, "Completed ✓", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -206,7 +245,7 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
 
         PendingIntent appPendingIntent = PendingIntent.getActivity(
             context,
-            (eventId != null ? eventId : "cal").hashCode(),
+            (eventId != null ? eventId : "cal").hashCode() & 0x7FFFFFFF,
             appIntent,
             flags
         );
@@ -248,30 +287,31 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
             .setVibrate(new long[]{0, 300, 200, 300})
             .setContentIntent(appPendingIntent);
 
-        // For birthdays on the day: sticky until user confirms wished!
-        if (isBirthday && !isTomorrow && !isWished) {
+        // On-the-day notifications: sticky from 12 'o clock with complete OK action button
+        if (!isTomorrow && !isWished) {
             builder.setOngoing(true);
             builder.setAutoCancel(false);
 
-            // Action to Mark as Wished directly from notification
-            Intent wishIntent = new Intent(context, CalendarReminderReceiver.class);
-            wishIntent.setAction(ACTION_MARK_WISHED);
-            wishIntent.putExtra("eventId", eventId);
-            PendingIntent wishPendingIntent = PendingIntent.getBroadcast(
+            // Action to Complete / OK directly from notification
+            Intent completeIntent = new Intent(context, CalendarReminderReceiver.class);
+            completeIntent.setAction(ACTION_COMPLETE_EVENT);
+            completeIntent.setPackage(context.getPackageName());
+            completeIntent.putExtra("eventId", eventId);
+            PendingIntent completePI = PendingIntent.getBroadcast(
                 context,
-                (eventId != null ? eventId + "_wish" : "wish").hashCode(),
-                wishIntent,
+                (eventId != null ? eventId + "_ok" : "ok").hashCode() & 0x7FFFFFFF,
+                completeIntent,
                 flags
             );
 
-            builder.addAction(R.mipmap.ic_launcher, "Mark as Wished ✓", wishPendingIntent);
+            builder.addAction(R.mipmap.ic_launcher, "OK ✓", completePI);
         } else {
             builder.setAutoCancel(true);
         }
 
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (notificationManager != null) {
-            notificationManager.notify(eventId != null ? eventId.hashCode() : 8881, builder.build());
+            notificationManager.notify(eventId != null ? (eventId.hashCode() & 0x7FFFFFFF) : 8881, builder.build());
         }
     }
 

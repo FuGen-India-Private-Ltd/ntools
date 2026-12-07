@@ -107,6 +107,30 @@ describe('All-in-One Utility Suite Tests', () => {
       expect(ganesh).toBeDefined();
       expect(ganesh?.holiday.name).toContain('Ganesh Chaturthi');
     });
+
+    it('verifies certified Karnataka Government dates for Basava, Kanakadasa & Valmiki Jayanti', () => {
+      // 2025 Karnataka Govt Official Holidays:
+      // Basava Jayanti: April 30, 2025 (Month index 3)
+      const apr2025 = getHolidaysForMonth(2025, 3);
+      expect(apr2025.find((h) => h.day === 30)?.holiday.name).toContain('Basava Jayanti');
+
+      // Valmiki Jayanti: October 7, 2025 (Month index 9)
+      const oct2025 = getHolidaysForMonth(2025, 9);
+      expect(oct2025.find((h) => h.day === 7)?.holiday.name).toContain('Valmiki Jayanti');
+
+      // Kanakadasa Jayanti: November 8, 2025 (Month index 10)
+      const nov2025 = getHolidaysForMonth(2025, 10);
+      expect(nov2025.find((h) => h.day === 8)?.holiday.name).toContain('Kanakadasa Jayanti');
+
+      // 2026 Karnataka Dates:
+      // Basava Jayanti: April 20, 2026 (Month index 3)
+      const apr2026 = getHolidaysForMonth(2026, 3);
+      expect(apr2026.find((h) => h.day === 20)?.holiday.name).toContain('Basava Jayanti');
+
+      // Kanakadasa Jayanti: November 27, 2026 (Month index 10)
+      const nov2026 = getHolidaysForMonth(2026, 10);
+      expect(nov2026.find((h) => h.day === 27)?.holiday.name).toContain('Kanakadasa Jayanti');
+    });
   });
 
   describe('Time & Formatting Helpers', () => {

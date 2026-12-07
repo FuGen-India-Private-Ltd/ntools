@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher"
@@ -33,6 +33,27 @@
                 <data android:scheme="app" android:host="unicodeascii.converter" />
             </intent-filter>
 
+            <!-- Document Viewer intent filters for external PDF and Markdown files -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
         </activity>
 
         <!-- High-Impact Full-Screen / Lockscreen Alarm Alert Overlay Dialog Activity -->
@@ -46,7 +67,15 @@
             android:showForAllUsers="true"
             android:inheritShowWhenLocked="true"
             android:launchMode="singleInstance"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_SHOW_ALARM_OVERLAY" />
+                <data android:scheme="ntools" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_SHOW_ALARM_OVERLAY" />
+            </intent-filter>
+        </activity>
 
         <!-- Task Reminder Overlay Dialog Activity -->
         <activity
@@ -101,7 +130,6 @@
             android:label="Tasks &amp; Focus">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_COMPLETE_TASK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -121,7 +149,6 @@
             android:label="Clock &amp; Alarms">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_TOGGLE_NEXT_ALARM" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -148,7 +175,6 @@
             android:label="Next Alarm">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_TOGGLE_ALARM" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -175,9 +201,6 @@
             android:label="Focus Timer">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_POMO_START" />
-                <action android:name="com.unicodeascii.converter.ACTION_POMO_PAUSE" />
-                <action android:name="com.unicodeascii.converter.ACTION_POMO_RESET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -200,8 +223,6 @@
             android:label="Rich Notes">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_PREV_NOTE" />
-                <action android:name="com.unicodeascii.converter.ACTION_NEXT_NOTE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -241,17 +262,17 @@
             android:label="Smart Calculator">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.unicodeascii.converter.ACTION_CALC_KEY" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_calculator_info" />
         </receiver>
 
-        <!-- High-Priority Alarm Broadcast Receiver -->
+        <!-- High-Priority Alarm Broadcast Receiver (Exported with signature permission so system_server wakes cold processes) -->
         <receiver
             android:name=".AlarmReceiver"
-            android:exported="false">
+            android:exported="true"
+            android:permission="com.unicodeascii.converter.permission.TRIGGER_ALARM">
             <intent-filter>
                 <action android:name="com.unicodeascii.converter.ACTION_ALARM_TRIGGER" />
                 <action android:name="com.unicodeascii.converter.ACTION_DISMISS_ALARM" />
@@ -272,22 +293,51 @@
         <!-- Task Reminder Broadcast Receiver for Exact Alarms -->
         <receiver
             android:name=".TaskReminderReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_TASK_REMINDER" />
+                <action android:name="com.unicodeascii.converter.ACTION_COMPLETE_TASK_NOTIF" />
+                <data android:scheme="ntools" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_TASK_REMINDER" />
+                <action android:name="com.unicodeascii.converter.ACTION_COMPLETE_TASK_NOTIF" />
+            </intent-filter>
+        </receiver>
 
         <!-- Calendar & Birthday Prior-Day Reminder Receiver -->
         <receiver
             android:name=".CalendarReminderReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_CALENDAR_REMINDER" />
+                <action android:name="com.unicodeascii.converter.ACTION_DAILY_SCHEDULE_6AM" />
+                <action android:name="com.unicodeascii.converter.ACTION_COMPLETE_EVENT" />
+                <action android:name="com.unicodeascii.converter.ACTION_MARK_WISHED" />
+                <data android:scheme="ntools" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.unicodeascii.converter.ACTION_CALENDAR_REMINDER" />
+                <action android:name="com.unicodeascii.converter.ACTION_DAILY_SCHEDULE_6AM" />
+                <action android:name="com.unicodeascii.converter.ACTION_COMPLETE_EVENT" />
+                <action android:name="com.unicodeascii.converter.ACTION_MARK_WISHED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Foreground Service for Guaranteed Continuous Alarm Playback and Ringing -->
         <service
             android:name=".AlarmService"
-            android:foregroundServiceType="mediaPlayback"
-            android:exported="false" />
+            android:foregroundServiceType="mediaPlayback|specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="alarm_ringing" />
+        </service>
 
         <!-- Boot Receiver to Re-register Alarms after Device Restart -->
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -304,6 +354,12 @@
 
     </application>
 
+    <!-- Internal Signature Permission for Waking Cold Alarm Process -->
+    <permission
+        android:name="com.unicodeascii.converter.permission.TRIGGER_ALARM"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.unicodeascii.converter.permission.TRIGGER_ALARM" />
+
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -312,6 +368,7 @@
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -321,6 +378,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
 </manifest>

@@ -81,11 +81,30 @@ public class AlarmReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {}
     }
 
+    public static void ensureMaxAlarmVolume(Context context) {
+        if (context == null) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM);
+                int curVol = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM);
+                if (curVol < (int)(maxVol * 0.75f)) {
+                    am.setStreamVolume(android.media.AudioManager.STREAM_ALARM, Math.max(1, (int)(maxVol * 0.85f)), 0);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
     public static synchronized void startReceiverPlayback(Context context) {
+        startReceiverPlayback(context, null);
+    }
+
+    public static synchronized void startReceiverPlayback(Context context, String customSound) {
         if (context == null) return;
         if (AlarmService.isRinging()) return;
 
         try {
+            ensureMaxAlarmVolume(context);
             if (sReceiverMediaPlayer == null && sReceiverRingtone == null) {
                 sReceiverMediaPlayer = new android.media.MediaPlayer();
                 android.media.AudioAttributes audioAttributes = new android.media.AudioAttributes.Builder()
@@ -96,15 +115,25 @@ public class AlarmReceiver extends BroadcastReceiver {
                 sReceiverMediaPlayer.setAudioStreamType(android.media.AudioManager.STREAM_ALARM);
 
                 boolean prepared = false;
-                try {
-                    android.content.res.AssetFileDescriptor afd = context.getResources().openRawResourceFd(R.raw.alarm_twin_bell);
-                    if (afd != null) {
-                        sReceiverMediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                if (customSound != null && (customSound.startsWith("content://") || customSound.startsWith("file://") || customSound.startsWith("/"))) {
+                    try {
+                        sReceiverMediaPlayer.setDataSource(context, Uri.parse(customSound));
                         sReceiverMediaPlayer.prepare();
-                        afd.close();
                         prepared = true;
-                    }
-                } catch (Exception ignored) {}
+                    } catch (Exception ignored) {}
+                }
+
+                if (!prepared) {
+                    try {
+                        android.content.res.AssetFileDescriptor afd = context.getResources().openRawResourceFd(R.raw.alarm_twin_bell);
+                        if (afd != null) {
+                            sReceiverMediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                            sReceiverMediaPlayer.prepare();
+                            afd.close();
+                            prepared = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
 
                 if (!prepared) {
                     try {
@@ -193,7 +222,9 @@ public class AlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        if (action == null) return;
+        if (action == null) {
+            action = ACTION_ALARM_TRIGGER; // Defensive fallback
+        }
 
         String alarmId = intent.getStringExtra("alarmId");
         String alarmLabel = intent.getStringExtra("alarmLabel");
@@ -239,20 +270,16 @@ public class AlarmReceiver extends BroadcastReceiver {
     private void handleActualAlarmTrigger(Context context, String alarmId, String alarmLabel, String alarmTime, String alarmSound) {
         final PendingResult pendingResult = goAsync();
 
-        // Cancel the upcoming notification as this alarm is actively ringing
-        BootReceiver.cancelUpcomingAlarmNotification(context);
-
-        // 1. Acquire static WakeLock to ensure device stays awake across process boundary
+        // 1. Acquire static WakeLock FIRST so CPU & screen wake immediately on cold start
         acquireWakeLock(context);
 
-        // 2. Immediately start failover audio playback and vibration right in the receiver process
-        startReceiverPlayback(context);
-
-        // 3. Ensure Alarm Notification Channel is created immediately
+        // 2. Ensure Alarm Notification Channel is created immediately with USAGE_ALARM
         AlarmService.createAlarmChannel(context);
 
-        // 4. Prepare intent for AlarmAlertOverlayActivity
+        // 3. Prepare intent for AlarmAlertOverlayActivity (full-screen lockscreen overlay)
         Intent overlayIntent = new Intent(context, AlarmAlertOverlayActivity.class);
+        overlayIntent.setAction("com.unicodeascii.converter.ACTION_SHOW_ALARM_OVERLAY");
+        overlayIntent.setData(Uri.parse("ntools://alarm/overlay/" + alarmId));
         overlayIntent.putExtra("alarmId", alarmId);
         overlayIntent.putExtra("alarmLabel", alarmLabel);
         overlayIntent.putExtra("alarmTime", alarmTime);
@@ -264,18 +291,21 @@ public class AlarmReceiver extends BroadcastReceiver {
             Intent.FLAG_ACTIVITY_SINGLE_TOP
         );
 
-        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
-
-        PendingIntent fullScreenPI = PendingIntent.getActivity(
-            context,
-            AlarmService.NOTIFICATION_ID,
-            overlayIntent,
-            piFlags
-        );
-
-        // 4. Directly post High-Priority Full-Screen Notification from Receiver
+        // 4. UNCONDITIONALLY build and post the FLAG_INSISTENT Full-Screen Alarm Notification!
+        // Android SystemUI uses fullScreenPI to launch the Activity over the lockscreen
+        // and plays the notification channel sound & vibration directly from system_server,
+        // guaranteeing the user wakes up even if background services or activities are restricted!
         try {
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+
+            PendingIntent fullScreenPI = PendingIntent.getActivity(
+                context,
+                AlarmService.NOTIFICATION_ID,
+                overlayIntent,
+                piFlags
+            );
+
             int dismissReqCode = ("ring_dismiss_" + alarmId).hashCode() & 0x7FFFFFFF;
             int snoozeReqCode = ("ring_snooze_" + alarmId).hashCode() & 0x7FFFFFFF;
 
@@ -299,6 +329,11 @@ public class AlarmReceiver extends BroadcastReceiver {
             String title = (alarmLabel != null && !alarmLabel.isEmpty()) ? "⏰ " + alarmLabel : "⏰ Alarm Ringing";
             String subtitle = "Scheduled for " + (alarmTime != null ? alarmTime : "now");
 
+            Uri alertSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM);
+            if (alertSoundUri == null) {
+                alertSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE);
+            }
+
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, AlarmService.ALARM_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_alarm)
                 .setContentTitle(title)
@@ -308,47 +343,74 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                .setSound(alertSoundUri, android.media.AudioManager.STREAM_ALARM)
+                .setVibrate(new long[]{0, 800, 400, 800, 400, 800})
                 .setContentIntent(fullScreenPI)
                 .setFullScreenIntent(fullScreenPI, true)
                 .addAction(R.drawable.ic_stat_alarm, "Turn Off", dismissPI)
                 .addAction(R.drawable.ic_stat_alarm, "Snooze (10m)", snoozePI);
 
+            android.app.Notification notif = builder.build();
+            notif.flags |= android.app.Notification.FLAG_INSISTENT;
+
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.notify(AlarmService.NOTIFICATION_ID, builder.build());
+                nm.notify(AlarmService.NOTIFICATION_ID, notif);
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
 
-        // 5. Directly launch the Overlay Activity from Receiver
-        try {
-            context.startActivity(overlayIntent);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        // 5. Start failover audio playback & vibration right in receiver process
+        startReceiverPlayback(context, alarmSound);
 
-        // 6. Start robust Foreground Service for continuous audio playback and vibration
+        // 6. Start robust Foreground Service for continuous audio playback & MediaSession
         try {
             AlarmService.startAlarm(context, alarmId, alarmLabel, alarmTime, alarmSound);
         } catch (Exception e) {
             e.printStackTrace();
         }
 
-        // 7. CRITICAL: Disable one-time alarm so it does not reschedule for tomorrow, then reschedule recurring alarms
+        // 7. Also attempt direct overlay launch (succeeds when overlay permission granted or warm process)
         try {
-            disableOneTimeAlarm(context, alarmId);
-            BootReceiver.rescheduleAllClockAlarms(context);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+            context.startActivity(overlayIntent);
+        } catch (Exception ignored) {}
 
-        // 8. Safely finish goAsync PendingResult after 10 seconds to guarantee process foreground state during transition
+        // 8. Cancel the upcoming notification
+        BootReceiver.cancelUpcomingAlarmNotification(context);
+
+        // 9. If one-time alarm (no repeating days), disable it right now so it never re-schedules for tomorrow!
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+            String alarmsJsonStr = prefs.getString(AppWidgetSyncPlugin.KEY_ALARMS, "[]");
+            JSONArray arr = new JSONArray(alarmsJsonStr);
+            boolean isOneTime = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.getJSONObject(i);
+                if (alarmId != null && alarmId.equals(obj.optString("id"))) {
+                    JSONArray daysArr = obj.optJSONArray("days");
+                    if (daysArr == null || daysArr.length() == 0) {
+                        isOneTime = true;
+                        obj.put("isEnabled", false);
+                    }
+                    break;
+                }
+            }
+            if (isOneTime) {
+                prefs.edit().putString(AppWidgetSyncPlugin.KEY_ALARMS, arr.toString()).commit();
+                MainActivity.dispatchJsEvent("alarms-updated");
+            }
+        } catch (Exception ignored) {}
+
+        // 10. Reschedule remaining recurring alarms (+5s cutoff prevents double-fire)
+        BootReceiver.rescheduleAllClockAlarms(context, true);
+
+        // 11. Finish goAsync cleanly after 6 seconds (well below Android's 10s BroadcastReceiver ANR limit)
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             try {
                 pendingResult.finish();
             } catch (Exception ignored) {}
-        }, 10000L);
+        }, 6000L);
     }
 
     private void handleDismissUpcomingAlarm(Context context, String alarmId, long triggerAt) {
@@ -365,7 +427,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                 cancelIntent.setPackage(context.getPackageName());
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                PendingIntent cancelPI = PendingIntent.getBroadcast(context, Math.abs(alarmId.hashCode()), cancelIntent, flags);
+                PendingIntent cancelPI = PendingIntent.getBroadcast(context, alarmId.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
                 am.cancel(cancelPI);
             }
 
@@ -420,7 +482,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             if (nm != null) {
                 nm.cancel(AlarmService.NOTIFICATION_ID);
                 if (alarmId != null) {
-                    nm.cancel(Math.abs(alarmId.hashCode()));
+                    nm.cancel(alarmId.hashCode() & 0x7FFFFFFF);
                 }
             }
 
@@ -452,7 +514,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             if (nm != null) {
                 nm.cancel(AlarmService.NOTIFICATION_ID);
                 if (alarmId != null) {
-                    nm.cancel(Math.abs(alarmId.hashCode()));
+                    nm.cancel(alarmId.hashCode() & 0x7FFFFFFF);
                 }
             }
 
@@ -460,7 +522,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             if (am != null) {
                 Intent snoozeIntent = new Intent(context, AlarmReceiver.class);
                 snoozeIntent.setAction(ACTION_ALARM_TRIGGER);
-                snoozeIntent.setData(android.net.Uri.parse("ntools://alarm/" + alarmId + "_snooze"));
+                snoozeIntent.setData(android.net.Uri.parse("ntools://alarm/snooze/" + alarmId));
                 snoozeIntent.putExtra("alarmId", alarmId);
                 snoozeIntent.putExtra("alarmLabel", alarmLabel + " (Snoozed)");
                 snoozeIntent.putExtra("alarmTime", alarmTime);

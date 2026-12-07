@@ -23,6 +23,9 @@ public class ClockWidget extends AppWidgetProvider {
         super.onReceive(context, intent);
 
         if (ACTION_TOGGLE_NEXT_ALARM.equals(intent.getAction())) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
             toggleNextAlarm(context);
         }
     }
@@ -33,11 +36,12 @@ public class ClockWidget extends AppWidgetProvider {
             String alarmsJson = prefs.getString(AppWidgetSyncPlugin.KEY_ALARMS, "[]");
 
             JSONArray arr = new JSONArray(alarmsJson);
-            if (arr.length() > 0) {
-                JSONObject first = arr.getJSONObject(0);
-                boolean current = first.optBoolean("isEnabled", true);
-                first.put("isEnabled", !current);
-                arr.put(0, first);
+            int targetIdx = AlarmWidget.findTargetAlarmIndex(arr);
+            if (targetIdx >= 0 && targetIdx < arr.length()) {
+                JSONObject target = arr.getJSONObject(targetIdx);
+                boolean current = target.optBoolean("isEnabled", true);
+                target.put("isEnabled", !current);
+                arr.put(targetIdx, target);
                 prefs.edit().putString(AppWidgetSyncPlugin.KEY_ALARMS, arr.toString()).apply();
 
                 // Reschedule exact system alarms immediately
@@ -102,6 +106,7 @@ public class ClockWidget extends AppWidgetProvider {
             // Toggle button click
             Intent toggleIntent = new Intent(context, ClockWidget.class);
             toggleIntent.setAction(ACTION_TOGGLE_NEXT_ALARM);
+            WidgetSecurityHelper.secureIntent(context, toggleIntent);
             PendingIntent togglePendingIntent = PendingIntent.getBroadcast(
                 context,
                 802,
@@ -116,14 +121,18 @@ public class ClockWidget extends AppWidgetProvider {
 
             try {
                 JSONArray arr = new JSONArray(alarmsJson);
-                if (arr.length() > 0) {
-                    JSONObject nextAlarm = arr.getJSONObject(0);
-                    String time = nextAlarm.optString("time", "07:00");
-                    String label = nextAlarm.optString("label", "Alarm");
+                int targetIdx = AlarmWidget.findTargetAlarmIndex(arr);
+                if (targetIdx >= 0 && targetIdx < arr.length()) {
+                    JSONObject nextAlarm = arr.getJSONObject(targetIdx);
+                    String rawTime = nextAlarm.optString("time", "07:00");
+                    String time = AlarmWidget.formatTime12h(rawTime);
+                    String label = nextAlarm.optString("label", "Alarm").trim();
+                    if (label.isEmpty()) label = "Alarm";
+                    String daysFormatted = AlarmWidget.formatDaysLabel(nextAlarm);
                     boolean isEnabled = nextAlarm.optBoolean("isEnabled", true);
 
                     views.setTextViewText(R.id.widget_clock_time_text, time);
-                    views.setTextViewText(R.id.widget_clock_label_text, label);
+                    views.setTextViewText(R.id.widget_clock_label_text, label + " • " + daysFormatted);
 
                     if (isEnabled) {
                         views.setTextViewText(R.id.btn_widget_toggle_alarm, "ON");

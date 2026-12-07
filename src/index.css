@@ -503,6 +503,20 @@
   will-change: opacity;
 }
 
+.tab-pane-active {
+  animation: tabFadeIn 0.12s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity;
+}
+
+@keyframes tabFadeIn {
+  0% {
+    opacity: 0.90;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 @keyframes pageSlideInRight {
   0% {
     opacity: 0.88;
@@ -546,34 +560,29 @@
   animation: pageCrossFade 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Instant Zero-Jump Soft Keyboard Avoidance */
-body:has(input:focus) .arc-navigator-bar,
-body:has(textarea:focus) .arc-navigator-bar,
-body:has([contenteditable]:focus) .arc-navigator-bar,
-body:has([contenteditable="true"]:focus) .arc-navigator-bar,
+/* Complete Viewport Scroll Isolation for Dialogs & Modals */
+html.scroll-locked,
+body.scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
+  height: 100% !important;
+  max-height: 100vh !important;
+}
+
+/* Instant Zero-Jump Soft Keyboard Avoidance: only active when keyboard is actually open */
 body.keyboard-open .arc-navigator-bar,
 .arc-navigator-bar.keyboard-hidden {
-  display: none !important;
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
-  transform: translate3d(-50%, 200px, 0) !important;
-  transition: none !important;
-}
-
-/* Instant CSS engine avoidance when viewport height shrinks in portrait mode */
-@media (max-height: 520px) and (orientation: portrait) {
-  .arc-navigator-bar {
-    display: none !important;
-    opacity: 0 !important;
-    visibility: hidden !important;
-    pointer-events: none !important;
-    transition: none !important;
-  }
+  display: none !important;
+  transform: translate3d(-50%, 150px, 0) !important;
+  transition: opacity 0.12s ease-out, transform 0.12s ease-out !important;
 }
 
 .arc-navigator-bar {
-  transition: opacity 0.22s ease-out, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.2s ease-out, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
 }
 

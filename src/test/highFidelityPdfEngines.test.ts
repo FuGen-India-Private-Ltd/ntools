@@ -333,7 +333,7 @@ describe('High-Fidelity PDF Engines Suite', () => {
         page.drawText(`High Fidelity Test Page ${i}`, { x: 50, y: 750 });
       }
       const pdfBytes = await doc.save();
-      const testFile = new File([pdfBytes.buffer as ArrayBuffer], 'contract.pdf', {
+      const testFile = new File([pdfBytes as any], 'contract.pdf', {
         type: 'application/pdf',
       });
 

@@ -22,22 +22,23 @@ interface DualPaneConverterProps {
 }
 
 export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: DualPaneConverterProps) {
+  const [selectedConversion, setSelectedConversion] = useState<'nudi-to-unicode' | 'unicode-to-nudi' | 'shree-to-unicode'>('nudi-to-unicode');
   const [inputText, setInputText] = useState('');
   const [removeSpaces, setRemoveSpaces] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Conversion result with latency timing
-  const { outputText, effectiveMode, detectedType, latencyMs } = useMemo(() => {
+  const { outputText, latencyMs } = useMemo(() => {
     const startTime = performance.now();
-    const result = convertKannadaText(inputText, 'auto', {
+    const result = convertKannadaText(inputText, selectedConversion, {
       removeExtraSpaces: removeSpaces,
     });
     const endTime = performance.now();
     return {
-      ...result,
+      outputText: result.outputText,
       latencyMs: Math.max(1, Math.round(endTime - startTime)),
     };
-  }, [inputText, removeSpaces]);
+  }, [inputText, selectedConversion, removeSpaces]);
 
   const handleCopy = () => {
     if (!outputText) return;
@@ -60,63 +61,110 @@ export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: Du
     setInputText('');
   };
 
+  const handleSwapDirection = () => {
+    if (selectedConversion === 'nudi-to-unicode') {
+      setSelectedConversion('unicode-to-nudi');
+      if (outputText) setInputText(outputText);
+    } else if (selectedConversion === 'unicode-to-nudi') {
+      setSelectedConversion('nudi-to-unicode');
+      if (outputText) setInputText(outputText);
+    }
+  };
+
   const handleDownloadTxt = () => {
     if (!outputText) return;
     const blob = new Blob([outputText], { type: 'text/plain;charset=utf-8' });
     downloadBlob(blob, 'Kannada_Converted.txt');
   };
 
-  const getDirectionBadge = () => {
-    if (!inputText.trim()) {
-      return 'Auto-Detect Ready (ASCII ↔ Unicode)';
+  const getSourceLabel = () => {
+    if (selectedConversion === 'nudi-to-unicode') return 'Nudi / Baraha (ASCII)';
+    if (selectedConversion === 'unicode-to-nudi') return 'Kannada Unicode (ಕನ್ನಡ)';
+    return 'Shree-Lipi (ASCII)';
+  };
+
+  const getTargetLabel = () => {
+    if (selectedConversion === 'unicode-to-nudi') return 'Nudi / Baraha (ASCII)';
+    return 'Kannada Unicode (ಕನ್ನಡ)';
+  };
+
+  const getInputPlaceholder = () => {
+    if (selectedConversion === 'nudi-to-unicode') {
+      return 'Type or paste Nudi / Baraha ASCII text (e.g. PÀ£ÀßqÀ £ÁqÀÄ)...';
     }
-    if (detectedType === 'unicode') {
-      return 'Unicode (ಕನ್ನಡ) → Nudi / Baraha ASCII';
+    if (selectedConversion === 'unicode-to-nudi') {
+      return 'Type or paste Kannada Unicode text (e.g. ಕನ್ನಡ ನಾಡು)...';
     }
-    if (detectedType === 'shree-lipi') {
-      return 'Shree-Lipi (ASCII) → Unicode Kannada';
-    }
-    return 'Nudi / Baraha (ASCII) → Unicode Kannada';
+    return 'Type or paste Shree-Lipi / Shree-Kan ASCII text...';
   };
 
   return (
     <div className="max-w-6xl mx-auto flex flex-col gap-2.5 pb-2 select-none">
-      {/* Top Status & Options Bar */}
-      <div className="rounded-2xl liquid-glass liquid-specular px-4 py-2 shadow-sm flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg liquid-glass-accent flex items-center justify-center shrink-0">
-            <FileCode className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100">
-                Sanka
-              </span>
-              <span className="text-[11px] text-slate-600 dark:text-slate-400 font-semibold truncate">
-                • {getDirectionBadge()}
-              </span>
-            </div>
-          </div>
-          {inputText.trim() && (
-            <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10 text-slate-800 dark:text-slate-200 text-[10px] font-bold border border-black/10 dark:border-white/10">
-              {latencyMs}ms
-            </span>
-          )}
+      {/* 1. Explicit Conversion Selector Bar (No Auto-Select) */}
+      <div className="rounded-2xl liquid-glass liquid-specular p-1.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedConversion('nudi-to-unicode')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+              selectedConversion === 'nudi-to-unicode'
+                ? 'liquid-glass-accent shadow-sm'
+                : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Nudi / Baraha ➔ Unicode
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedConversion('unicode-to-nudi')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+              selectedConversion === 'unicode-to-nudi'
+                ? 'liquid-glass-accent shadow-sm'
+                : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Unicode ➔ Nudi / Baraha
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedConversion('shree-to-unicode')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+              selectedConversion === 'shree-to-unicode'
+                ? 'liquid-glass-accent shadow-sm'
+                : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Shree-Lipi ➔ Unicode
+          </button>
         </div>
 
-        {/* Clean Spaces Option Toggle */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Options & Direction Swap */}
+        <div className="flex items-center gap-1.5 justify-end shrink-0">
+          {(selectedConversion === 'nudi-to-unicode' || selectedConversion === 'unicode-to-nudi') && (
+            <button
+              type="button"
+              onClick={handleSwapDirection}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-90"
+              title="Swap Input and Output Direction"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Swap</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setRemoveSpaces(!removeSpaces)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl liquid-glass-btn text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition"
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold transition ${
+              removeSpaces
+                ? 'liquid-glass-accent font-bold shadow-sm'
+                : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+            }`}
           >
-            {removeSpaces ? (
-              <CheckSquare className="w-3.5 h-3.5" />
-            ) : (
-              <Square className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">Clean Spaces</span>
+            {removeSpaces ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+            <span>Clean Spaces</span>
           </button>
         </div>
       </div>
@@ -129,7 +177,7 @@ export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: Du
           <div className="flex items-center justify-between pb-2 border-b border-slate-200/50 dark:border-slate-800/60 shrink-0">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
               <FileCode className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
-              Source Text (Type or Paste)
+              Source: {getSourceLabel()}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -158,13 +206,13 @@ export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: Du
           <textarea
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder="Type or paste Nudi / Baraha / Shree-Lipi ASCII or Unicode Kannada text here... (Auto-detection starts automatically)"
+            placeholder={getInputPlaceholder()}
             className="flex-1 w-full bg-transparent resize-none outline-none text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 font-sans p-1.5 overflow-y-auto leading-relaxed"
           />
 
           {/* Footer stats */}
           <div className="text-[10px] font-medium text-slate-400 pt-1.5 border-t border-slate-200/50 dark:border-slate-800/60 shrink-0 flex justify-between items-center">
-            <span className="text-slate-800 dark:text-slate-200 font-bold">Input Box</span>
+            <span className="text-slate-800 dark:text-slate-200 font-bold">{getSourceLabel()}</span>
             <span>{inputText.length} chars • {inputText.trim().split(/\s+/).filter(Boolean).length} words</span>
           </div>
         </div>
@@ -175,7 +223,7 @@ export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: Du
           <div className="flex items-center justify-between pb-2 border-b border-slate-200/50 dark:border-slate-800/60 shrink-0">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
-              Converted Result
+              Result: {getTargetLabel()}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -210,7 +258,7 @@ export const DualPaneConverter = React.memo(function DualPaneConverter({ t }: Du
 
           {/* Footer stats */}
           <div className="text-[10.5px] font-medium text-slate-400 pt-2 border-t border-slate-200/50 dark:border-slate-800/60 shrink-0 flex justify-between items-center">
-            <span className="text-slate-800 dark:text-slate-200 font-bold">Live Output</span>
+            <span className="text-slate-800 dark:text-slate-200 font-bold">{getTargetLabel()}</span>
             <span>{outputText.length} chars • {outputText.trim().split(/\s+/).filter(Boolean).length} words</span>
           </div>
         </div>

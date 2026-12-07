@@ -11,6 +11,7 @@ import {
   Settings,
   ListTodo,
   Sparkles,
+  Mic,
 } from 'lucide-react';
 
 export type AppModule =
@@ -24,8 +25,7 @@ export type AppModule =
   | 'calendar'
   | 'widgets'
   | 'settings'
-  | 'recorder'
-  | 'compass';
+  | 'recorder';
 
 interface FloatingDockProps {
   activeModule: AppModule;
@@ -45,15 +45,16 @@ export interface DockItem {
 
 export const DOCK_ITEMS: DockItem[] = [
   { id: 'dashboard', labelEn: 'Home', labelKn: 'ಮುಖಪುಟ', icon: LayoutDashboard, color: 'text-indigo-500', glowColor: 'shadow-indigo-500/30' },
-  { id: 'converter', labelEn: 'Sanka', labelKn: 'ಸಂಕ', icon: FileCode, color: 'text-blue-500', glowColor: 'shadow-blue-500/30' },
   { id: 'files', labelEn: 'Files', labelKn: 'ಫೈಲ್‌ಗಳು', icon: FolderArchive, color: 'text-rose-500', glowColor: 'shadow-rose-500/30' },
   { id: 'tasks', labelEn: 'Tasks', labelKn: 'ಕಾರ್ಯಗಳು', icon: ListTodo, color: 'text-teal-500', glowColor: 'shadow-teal-500/30' },
   { id: 'clock', labelEn: 'Clock', labelKn: 'ಗಡಿಯಾರ', icon: Clock, color: 'text-amber-500', glowColor: 'shadow-amber-500/30' },
   { id: 'notes', labelEn: 'Notes', labelKn: 'ಟಿಪ್ಪಣಿ', icon: StickyNote, color: 'text-purple-500', glowColor: 'shadow-purple-500/30' },
+  { id: 'recorder', labelEn: 'Voice', labelKn: 'ಧ್ವನಿ', icon: Mic, color: 'text-rose-500', glowColor: 'shadow-rose-500/30' },
   { id: 'calc', labelEn: 'Calculator', labelKn: 'ಕ್ಯಾಲ್ಕ್', icon: Calculator, color: 'text-emerald-500', glowColor: 'shadow-emerald-500/30' },
   { id: 'calendar', labelEn: 'Calendar', labelKn: 'ಕ್ಯಾಲೆಂಡರ್', icon: Calendar, color: 'text-sky-500', glowColor: 'shadow-sky-500/30' },
   { id: 'widgets', labelEn: 'Widgets', labelKn: 'ವಿಜೆಟ್', icon: Layers, color: 'text-pink-500', glowColor: 'shadow-pink-500/30' },
   { id: 'settings', labelEn: 'Settings', labelKn: 'ಸೆಟ್ಟಿಂಗ್ಸ್', icon: Settings, color: 'text-slate-400', glowColor: 'shadow-slate-500/30' },
+  { id: 'converter', labelEn: 'Sanka', labelKn: 'ಸಂಕ', icon: FileCode, color: 'text-blue-500', glowColor: 'shadow-blue-500/30' },
 ];
 
 export function FloatingDock({ activeModule, onSelectModule, lang, onOpenOrbit }: FloatingDockProps) {

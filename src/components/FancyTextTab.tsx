@@ -69,7 +69,7 @@ export const FancyTextTab: React.FC = () => {
       {/* Filter & Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
         {/* Category Tabs */}
-        <div className="flex items-center gap-1 p-1 rounded-2xl liquid-glass border border-black/10 dark:border-white/10 w-full sm:w-auto overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl liquid-glass border border-black/10 dark:border-white/10 w-full sm:w-auto">
           {categories.map((cat) => (
             <button
               key={cat}

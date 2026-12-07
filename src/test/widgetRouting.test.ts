@@ -12,7 +12,6 @@ describe('Widget and Shortcut Deep-Link Routing Tests', () => {
     expect(parseDeepLinkRoute('#files').module).toBe('files');
     expect(parseDeepLinkRoute('#widgets').module).toBe('widgets');
     expect(parseDeepLinkRoute('#recorder').module).toBe('recorder');
-    expect(parseDeepLinkRoute('#compass').module).toBe('compass');
     expect(parseDeepLinkRoute('#settings').module).toBe('settings');
   });
 
@@ -75,5 +74,16 @@ describe('Widget and Shortcut Deep-Link Routing Tests', () => {
     expect(parseDeepLinkRoute(null).module).toBeNull();
     expect(parseDeepLinkRoute('').module).toBeNull();
     expect(parseDeepLinkRoute('#unknown-non-existent-page').module).toBeNull();
+  });
+
+  it('safely neutralizes malicious script injection attempts in routes', () => {
+    const malicious1 = parseDeepLinkRoute("\\'); alert(1); //");
+    expect(malicious1.module).toBeNull();
+
+    const malicious2 = parseDeepLinkRoute("<script>alert(1)</script>");
+    expect(malicious2.module).toBeNull();
+
+    const malicious3 = parseDeepLinkRoute("javascript:alert(1)");
+    expect(malicious3.module).toBeNull();
   });
 });

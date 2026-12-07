@@ -47,13 +47,42 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     public static void rescheduleAllClockAlarms(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+        rescheduleAllClockAlarms(context, false);
+    }
+
+    public static void rescheduleAllClockAlarms(Context context, boolean fromActiveTrigger) {
+        SharedPreferences prefs = null;
+        try {
+            prefs = context.getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+        } catch (Exception e) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    prefs = context.createDeviceProtectedStorageContext().getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                } catch (Exception ignored) {}
+            }
+        }
+        if (prefs == null) {
+            prefs = context.getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+        }
+
         String alarmsJsonStr = prefs.getString(AppWidgetSyncPlugin.KEY_ALARMS, "[]");
+        if ((alarmsJsonStr == null || alarmsJsonStr.equals("[]")) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                SharedPreferences dpsPrefs = context.createDeviceProtectedStorageContext().getSharedPreferences(AppWidgetSyncPlugin.PREFS_NAME, Context.MODE_PRIVATE);
+                String dpsAlarms = dpsPrefs.getString(AppWidgetSyncPlugin.KEY_ALARMS, "[]");
+                if (dpsAlarms != null && !dpsAlarms.equals("[]")) {
+                    alarmsJsonStr = dpsAlarms;
+                }
+            } catch (Exception ignored) {}
+        }
 
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
         long now = System.currentTimeMillis();
+        // When invoked right as an alarm fires, advance cutoff by 5s so a slightly-early AlarmManager delivery
+        // never re-schedules the exact same firing occurrence instead of the next one.
+        long scheduleCutoff = fromActiveTrigger ? (now + 5000L) : now;
         long earliestTriggerAt = Long.MAX_VALUE;
         String earliestTime = "";
         String earliestLabel = "";
@@ -119,7 +148,7 @@ public class BootReceiver extends BroadcastReceiver {
 
                         if (daysList.isEmpty()) {
                             // If time has passed today (<= now), schedule for tomorrow
-                            if (targetCal.getTimeInMillis() <= now) {
+                            if (targetCal.getTimeInMillis() <= scheduleCutoff) {
                                 targetCal.add(Calendar.DAY_OF_YEAR, 1);
                             }
                         } else {
@@ -134,7 +163,7 @@ public class BootReceiver extends BroadcastReceiver {
                                 checkCal.set(Calendar.MILLISECOND, 0);
 
                                 int jsDayOfWeek = checkCal.get(Calendar.DAY_OF_WEEK) - 1;
-                                if (daysList.contains(jsDayOfWeek) && checkCal.getTimeInMillis() > now) {
+                                if (daysList.contains(jsDayOfWeek) && checkCal.getTimeInMillis() > scheduleCutoff) {
                                     String targetDateStr = sdfDate.format(checkCal.getTime());
                                     if (!skippedDate.isEmpty() && skippedDate.equals(targetDateStr)) {
                                         // User dismissed upcoming occurrence for this day early -> advance to next
@@ -160,6 +189,7 @@ public class BootReceiver extends BroadcastReceiver {
                         alarmIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
                         alarmIntent.setData(Uri.parse("ntools://alarm/" + id));
                         alarmIntent.setPackage(context.getPackageName());
+                        alarmIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                         alarmIntent.putExtra("alarmId", id);
                         alarmIntent.putExtra("alarmTime", time);
                         alarmIntent.putExtra("alarmLabel", label);
@@ -351,6 +381,7 @@ public class BootReceiver extends BroadcastReceiver {
             intent.setAction(AlarmReceiver.ACTION_SHOW_UPCOMING);
             intent.setData(Uri.parse("ntools://alarm_upcoming/single"));
             intent.setPackage(context.getPackageName());
+            intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             intent.putExtra("alarmId", alarmId);
             intent.putExtra("alarmTime", timeStr);
             intent.putExtra("alarmLabel", label);
@@ -413,56 +444,91 @@ public class BootReceiver extends BroadcastReceiver {
 
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
         long now = System.currentTimeMillis();
+        java.util.Set<String> currentlyScheduledTaskIds = new java.util.HashSet<>();
+
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
 
         try {
             JSONArray arr = new JSONArray(tasksJsonStr);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject task = arr.getJSONObject(i);
-                if (task.optBoolean("isCompleted", false)) continue;
+                String id = task.optString("id", "task_" + i);
+
+                if (task.optBoolean("isCompleted", false)) {
+                    // Cancel completed task alarm
+                    try {
+                        Intent cancelIntent = new Intent(context, TaskReminderReceiver.class);
+                        cancelIntent.setAction("com.unicodeascii.converter.ACTION_TASK_REMINDER");
+                        cancelIntent.setData(Uri.parse("ntools://task/" + id));
+                        cancelIntent.setPackage(context.getPackageName());
+                        PendingIntent cancelPI = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
+                        alarmManager.cancel(cancelPI);
+                    } catch (Exception ignored) {}
+                    continue;
+                }
 
                 String dueDate = task.optString("dueDate", "");
                 String dueTime = task.optString("dueTime", "09:00");
                 if (dueDate.isEmpty()) continue;
 
                 String dateStr = dueDate + " " + dueTime;
-                Date d = sdf.parse(dateStr);
+                Date d = null;
+                try {
+                    d = sdf.parse(dateStr);
+                } catch (Exception ignored) {}
                 if (d == null) continue;
 
                 long triggerAt = d.getTime();
                 if (triggerAt <= now) continue;
 
-                String id = task.optString("id", "task_" + i);
                 String title = task.optString("title", "Task Due");
                 String priority = task.optString("priority", "medium");
+                String desc = task.optString("description", "");
 
                 Intent intent = new Intent(context, TaskReminderReceiver.class);
+                intent.setAction("com.unicodeascii.converter.ACTION_TASK_REMINDER");
+                intent.setData(Uri.parse("ntools://task/" + id));
+                intent.setPackage(context.getPackageName());
                 intent.putExtra("taskId", id);
                 intent.putExtra("taskTitle", title);
                 intent.putExtra("taskPriority", priority);
                 intent.putExtra("taskDueDate", dueDate);
                 intent.putExtra("taskDueTime", dueTime);
+                intent.putExtra("taskTime", dueTime);
+                intent.putExtra("taskDesc", desc);
 
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-
-                PendingIntent pi = PendingIntent.getBroadcast(context, Math.abs(id.hashCode()), intent, flags);
-
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                    } else {
-                        alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                    }
-                } catch (SecurityException se) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                        } else {
-                            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                        }
-                    } catch (Exception ignored) {}
-                }
+                PendingIntent pi = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, intent, flags);
+                scheduleExactWakeup(context, alarmManager, triggerAt, pi, "tasks");
+                currentlyScheduledTaskIds.add(id);
             }
+
+            // Clean up any tasks removed or deleted
+            try {
+                String prevTaskIdsStr = prefs.getString("active_scheduled_task_ids", "");
+                if (!prevTaskIdsStr.isEmpty()) {
+                    String[] prevIds = prevTaskIdsStr.split(",");
+                    for (String oldId : prevIds) {
+                        if (!oldId.isEmpty() && !currentlyScheduledTaskIds.contains(oldId)) {
+                            try {
+                                Intent cancelIntent = new Intent(context, TaskReminderReceiver.class);
+                                cancelIntent.setAction("com.unicodeascii.converter.ACTION_TASK_REMINDER");
+                                cancelIntent.setData(Uri.parse("ntools://task/" + oldId));
+                                cancelIntent.setPackage(context.getPackageName());
+                                PendingIntent cancelPI = PendingIntent.getBroadcast(context, oldId.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
+                                alarmManager.cancel(cancelPI);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+                StringBuilder sb = new StringBuilder();
+                for (String tid : currentlyScheduledTaskIds) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(tid);
+                }
+                prefs.edit().putString("active_scheduled_task_ids", sb.toString()).commit();
+            } catch (Exception ignored) {}
+
         } catch (Exception ignored) {}
     }
 
@@ -475,9 +541,14 @@ public class BootReceiver extends BroadcastReceiver {
 
         SimpleDateFormat sdfDate = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
         long now = System.currentTimeMillis();
+        String todayIso = sdfDate.format(new Date(now));
+        java.util.Set<String> currentlyScheduledCalendarIds = new java.util.HashSet<>();
+
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
 
         try {
-            // 1. Schedule Daily 6:00 AM Morning Schedule Briefing
+            // 1. Schedule Daily 6:00 AM Morning Schedule Briefing (Guaranteed Doze-bypassing AlarmClock)
             Calendar morningCal = Calendar.getInstance();
             morningCal.set(Calendar.HOUR_OF_DAY, 6);
             morningCal.set(Calendar.MINUTE, 0);
@@ -489,28 +560,18 @@ public class BootReceiver extends BroadcastReceiver {
 
             Intent briefingIntent = new Intent(context, CalendarReminderReceiver.class);
             briefingIntent.setAction(CalendarReminderReceiver.ACTION_DAILY_SCHEDULE_6AM);
-
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+            briefingIntent.setData(Uri.parse("ntools://calendar/briefing_6am"));
+            briefingIntent.setPackage(context.getPackageName());
 
             PendingIntent briefingPI = PendingIntent.getBroadcast(context, 600600, briefingIntent, flags);
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, morningCal.getTimeInMillis(), briefingPI);
-                } else {
-                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, morningCal.getTimeInMillis(), briefingPI);
-                }
-            } catch (SecurityException se) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, morningCal.getTimeInMillis(), briefingPI);
-                    } else {
-                        alarmManager.set(AlarmManager.RTC_WAKEUP, morningCal.getTimeInMillis(), briefingPI);
-                    }
-                } catch (Exception ignored) {}
-            }
+            scheduleExactWakeup(context, alarmManager, morningCal.getTimeInMillis(), briefingPI, "calendar");
+            currentlyScheduledCalendarIds.add("briefing_6am");
 
-            // 2. Schedule Event-Specific Prior-Day Reminders
+            Calendar nowCal = Calendar.getInstance();
+            int currentYear = nowCal.get(Calendar.YEAR);
+            int currentDayOfYear = nowCal.get(Calendar.DAY_OF_YEAR);
+
+            // 2. Schedule Event & Birthday Reminders (Repeating yearly for birthdays, 12:00 AM unerasable)
             JSONArray arr = new JSONArray(eventsJson);
             for (int i = 0; i < arr.length(); i++) {
                 try {
@@ -520,102 +581,232 @@ public class BootReceiver extends BroadcastReceiver {
                     String dateStr = ev.optString("date", "");
                     if (dateStr.isEmpty()) continue;
 
-                    Date eventDate = sdfDate.parse(dateStr);
-                    if (eventDate == null) continue;
+                    String cat = ev.optString("category", "personal");
+                    // Certified Karnataka public/cultural holidays are highlighted in 6:00 AM briefing,
+                    // not scheduled as individual midnight alarms.
+                    if ("holiday".equalsIgnoreCase(cat)) continue;
 
                     String id = ev.optString("id", "cal_evt_" + i);
                     String title = ev.optString("title", "Event");
-                    String cat = ev.optString("category", "personal");
                     String time = ev.optString("startTime", "");
                     boolean isWished = ev.optBoolean("isWished", false);
+                    String wishedDate = ev.optString("wishedDate", "");
 
-                    // A. Prior-Day 8:00 PM Reminder
-                    Calendar calPrior = Calendar.getInstance();
-                    calPrior.setTime(eventDate);
-                    calPrior.add(Calendar.DAY_OF_YEAR, -1);
-                    calPrior.set(Calendar.HOUR_OF_DAY, 20); // 8:00 PM prior evening
-                    calPrior.set(Calendar.MINUTE, 0);
-                    calPrior.set(Calendar.SECOND, 0);
+                    boolean isBirthday = "birthday".equalsIgnoreCase(cat);
+                    boolean isAnniversary = "anniversary".equalsIgnoreCase(cat);
 
-                    long triggerPrior = calPrior.getTimeInMillis();
-                    if (triggerPrior > now) {
-                        Intent intentPrior = new Intent(context, CalendarReminderReceiver.class);
-                        intentPrior.putExtra("eventId", id);
-                        intentPrior.putExtra("eventTitle", title);
-                        intentPrior.putExtra("eventCategory", cat);
-                        intentPrior.putExtra("eventDate", dateStr);
-                        intentPrior.putExtra("eventTime", time);
-                        intentPrior.putExtra("isTomorrow", true);
-                        intentPrior.putExtra("isWished", isWished);
+                    Calendar targetCal = Calendar.getInstance();
+                    targetCal.set(Calendar.SECOND, 0);
+                    targetCal.set(Calendar.MILLISECOND, 0);
 
-                        PendingIntent piPrior = PendingIntent.getBroadcast(context, Math.abs((id + "_prior").hashCode()), intentPrior, flags);
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerPrior, piPrior);
-                            } else {
-                                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerPrior, piPrior);
+                    boolean isToday = false;
+
+                    if (isBirthday || isAnniversary) {
+                        // Yearly recurrence: match month-day
+                        int birthMonth = 1;
+                        int birthDay = 1;
+                        String[] parts = dateStr.split("-");
+                        if (parts.length >= 3) {
+                            birthMonth = Integer.parseInt(parts[1].trim());
+                            birthDay = Integer.parseInt(parts[2].trim());
+                        } else if (parts.length == 2) {
+                            birthMonth = Integer.parseInt(parts[0].trim());
+                            birthDay = Integer.parseInt(parts[1].trim());
+                        }
+
+                        targetCal.set(Calendar.YEAR, currentYear);
+                        targetCal.set(Calendar.MONTH, birthMonth - 1);
+                        targetCal.set(Calendar.DAY_OF_MONTH, birthDay);
+                        targetCal.set(Calendar.HOUR_OF_DAY, 0); // 12:00 AM midnight
+                        targetCal.set(Calendar.MINUTE, 0);
+                        targetCal.set(Calendar.SECOND, 0);
+                        targetCal.set(Calendar.MILLISECOND, 0);
+
+                        isToday = (targetCal.get(Calendar.YEAR) == currentYear &&
+                                   targetCal.get(Calendar.DAY_OF_YEAR) == currentDayOfYear);
+
+                        boolean isWishedThisYear = isWished && (wishedDate != null && wishedDate.startsWith(String.valueOf(currentYear)));
+
+                        if (isToday) {
+                            String lastNotifiedDate = prefs.getString("cal_notified_bday_" + id, "");
+                            if (!isWishedThisYear && !todayIso.equals(lastNotifiedDate)) {
+                                // Sticky reminder for today's birthday: trigger ONCE per day, never repeatedly on app open
+                                prefs.edit().putString("cal_notified_bday_" + id, todayIso).commit();
+                                Intent stickyIntent = new Intent(context, CalendarReminderReceiver.class);
+                                stickyIntent.setAction("com.unicodeascii.converter.ACTION_CALENDAR_REMINDER");
+                                stickyIntent.setData(Uri.parse("ntools://calendar/day/" + id));
+                                stickyIntent.setPackage(context.getPackageName());
+                                stickyIntent.putExtra("eventId", id);
+                                stickyIntent.putExtra("eventTitle", title);
+                                stickyIntent.putExtra("eventCategory", cat);
+                                stickyIntent.putExtra("eventDate", dateStr);
+                                stickyIntent.putExtra("eventTime", time);
+                                stickyIntent.putExtra("isTomorrow", false);
+                                stickyIntent.putExtra("isWished", false);
+                                context.sendBroadcast(stickyIntent);
                             }
-                        } catch (SecurityException se) {
+                            // Schedule for next year so it recurs forever
+                            targetCal.add(Calendar.YEAR, 1);
+                        } else if (targetCal.getTimeInMillis() < now) {
+                            // Already passed this year -> schedule next year
+                            targetCal.add(Calendar.YEAR, 1);
+                        }
+                    } else {
+                        // Date event
+                        Date eventDate = sdfDate.parse(dateStr);
+                        if (eventDate == null) continue;
+
+                        targetCal.setTime(eventDate);
+                        int eventHour = 9; // Default 9:00 AM for non-timed events
+                        int eventMinute = 0;
+                        if (time != null && time.contains(":")) {
                             try {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerPrior, piPrior);
-                                } else {
-                                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerPrior, piPrior);
-                                }
+                                String[] timeParts = time.split(":");
+                                eventHour = Integer.parseInt(timeParts[0].trim());
+                                eventMinute = Integer.parseInt(timeParts[1].trim());
                             } catch (Exception ignored) {}
+                        }
+                        targetCal.set(Calendar.HOUR_OF_DAY, eventHour);
+                        targetCal.set(Calendar.MINUTE, eventMinute);
+                        targetCal.set(Calendar.SECOND, 0);
+                        targetCal.set(Calendar.MILLISECOND, 0);
+
+                        // If the event time has already passed, DO NOT fire a notification on reschedule.
+                        // Past events never re-trigger upon launching the app!
+                        if (targetCal.getTimeInMillis() <= now) {
+                            continue;
                         }
                     }
 
-                    // B. On-the-Day Notification
-                    Calendar calDay = Calendar.getInstance();
-                    calDay.setTime(eventDate);
-                    int eventHour = 9;
-                    int eventMinute = 0;
+                    long triggerDay = targetCal.getTimeInMillis();
 
-                    if (time != null && time.contains(":")) {
-                        try {
-                            String[] parts = time.split(":");
-                            eventHour = Integer.parseInt(parts[0].trim());
-                            eventMinute = Integer.parseInt(parts[1].trim());
-                        } catch (Exception ignored) {}
-                    }
-
-                    calDay.set(Calendar.HOUR_OF_DAY, eventHour);
-                    calDay.set(Calendar.MINUTE, eventMinute);
-                    calDay.set(Calendar.SECOND, 0);
-
-                    long triggerDay = calDay.getTimeInMillis();
+                    // A. On-the-Day Exact Wakeup Reminder (12:00 AM midnight for birthdays or event time)
                     if (triggerDay > now) {
                         Intent intentDay = new Intent(context, CalendarReminderReceiver.class);
+                        intentDay.setAction("com.unicodeascii.converter.ACTION_CALENDAR_REMINDER");
+                        intentDay.setData(Uri.parse("ntools://calendar/day/" + id));
+                        intentDay.setPackage(context.getPackageName());
                         intentDay.putExtra("eventId", id);
                         intentDay.putExtra("eventTitle", title);
                         intentDay.putExtra("eventCategory", cat);
                         intentDay.putExtra("eventDate", dateStr);
                         intentDay.putExtra("eventTime", time);
                         intentDay.putExtra("isTomorrow", false);
-                        intentDay.putExtra("isWished", isWished);
+                        intentDay.putExtra("isWished", false);
 
-                        PendingIntent piDay = PendingIntent.getBroadcast(context, Math.abs((id + "_day").hashCode()), intentDay, flags);
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerDay, piDay);
-                            } else {
-                                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerDay, piDay);
-                            }
-                        } catch (SecurityException se) {
-                            try {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerDay, piDay);
-                                } else {
-                                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerDay, piDay);
-                                }
-                            } catch (Exception ignored) {}
-                        }
+                        PendingIntent piDay = PendingIntent.getBroadcast(context, (id + "_day").hashCode() & 0x7FFFFFFF, intentDay, flags);
+                        scheduleExactWakeup(context, alarmManager, triggerDay, piDay, "calendar");
+                        currentlyScheduledCalendarIds.add(id + "_day");
+                    }
+
+                    // B. Prior-Day 8:00 PM (20:00:00) Evening Reminder
+                    Calendar calPrior = (Calendar) targetCal.clone();
+                    calPrior.add(Calendar.DAY_OF_YEAR, -1);
+                    calPrior.set(Calendar.HOUR_OF_DAY, 20); // 8:00 PM prior evening
+                    calPrior.set(Calendar.MINUTE, 0);
+                    calPrior.set(Calendar.SECOND, 0);
+                    calPrior.set(Calendar.MILLISECOND, 0);
+                    long triggerPrior = calPrior.getTimeInMillis();
+
+                    if (triggerPrior > now) {
+                        Intent intentPrior = new Intent(context, CalendarReminderReceiver.class);
+                        intentPrior.setAction("com.unicodeascii.converter.ACTION_CALENDAR_REMINDER");
+                        intentPrior.setData(Uri.parse("ntools://calendar/prior/" + id));
+                        intentPrior.setPackage(context.getPackageName());
+                        intentPrior.putExtra("eventId", id);
+                        intentPrior.putExtra("eventTitle", title);
+                        intentPrior.putExtra("eventCategory", cat);
+                        intentPrior.putExtra("eventDate", dateStr);
+                        intentPrior.putExtra("eventTime", time);
+                        intentPrior.putExtra("isTomorrow", true);
+                        intentPrior.putExtra("isWished", false);
+
+                        PendingIntent piPrior = PendingIntent.getBroadcast(context, (id + "_prior").hashCode() & 0x7FFFFFFF, intentPrior, flags);
+                        scheduleExactWakeup(context, alarmManager, triggerPrior, piPrior, "calendar");
+                        currentlyScheduledCalendarIds.add(id + "_prior");
                     }
                 } catch (Exception itemEx) {
                     itemEx.printStackTrace();
                 }
             }
+
+            // Clean up obsolete calendar reminders removed from storage
+            try {
+                String prevCalIdsStr = prefs.getString("active_scheduled_cal_ids", "");
+                if (!prevCalIdsStr.isEmpty()) {
+                    String[] prevIds = prevCalIdsStr.split(",");
+                    for (String oldId : prevIds) {
+                        if (!oldId.isEmpty() && !currentlyScheduledCalendarIds.contains(oldId)) {
+                            try {
+                                Intent cancelIntent = new Intent(context, CalendarReminderReceiver.class);
+                                cancelIntent.setAction("com.unicodeascii.converter.ACTION_CALENDAR_REMINDER");
+                                cancelIntent.setData(Uri.parse("ntools://calendar/" + oldId));
+                                cancelIntent.setPackage(context.getPackageName());
+                                PendingIntent cancelPI = PendingIntent.getBroadcast(context, oldId.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
+                                alarmManager.cancel(cancelPI);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+                StringBuilder sb = new StringBuilder();
+                for (String cid : currentlyScheduledCalendarIds) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(cid);
+                }
+                prefs.edit().putString("active_scheduled_cal_ids", sb.toString()).commit();
+            } catch (Exception ignored) {}
+
         } catch (Exception ignored) {}
+    }
+
+    public static void scheduleExactWakeup(AlarmManager alarmManager, long triggerAt, PendingIntent pi) {
+        scheduleExactWakeup(null, alarmManager, triggerAt, pi, null);
+    }
+
+    public static void scheduleExactWakeup(Context context, AlarmManager alarmManager, long triggerAt, PendingIntent pi, String route) {
+        if (alarmManager == null || pi == null) return;
+
+        // Try setting Doze-bypassing AlarmClock first (highest system priority)
+        if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                Intent showIntent = new Intent(context, MainActivity.class);
+                if (route != null) {
+                    showIntent.putExtra("route", route);
+                    showIntent.setData(Uri.parse("app://unicodeascii.converter/#" + route));
+                }
+                showIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                PendingIntent showPI = PendingIntent.getActivity(
+                    context,
+                    (pi.hashCode() + "_show").hashCode() & 0x7FFFFFFF,
+                    showIntent,
+                    flags
+                );
+
+                AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAt, showPI);
+                alarmManager.setAlarmClock(info, pi);
+                return;
+            } catch (SecurityException se) {
+                // Exact alarm permission restricted -> fall back below
+            } catch (Exception ignored) {}
+        }
+
+        // Fallback: ExactAndAllowWhileIdle
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
+        } catch (SecurityException se) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 }

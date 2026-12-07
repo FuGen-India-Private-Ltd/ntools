@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   NoteItem,
   NOTE_CATEGORIES,
@@ -8,6 +8,7 @@ import {
   exportNoteAsPdf,
 } from '../lib/notesStorage';
 import { syncNotesToNative } from '../lib/widgetSyncBridge';
+import { saveAndDownloadFile } from '../lib/fileDownloader';
 import {
   StickyNote,
   Plus,
@@ -24,6 +25,8 @@ import {
   List,
   Bold,
   Smartphone,
+  Upload,
+  FileCode,
 } from 'lucide-react';
 
 function formatRelativeTime(timestamp: number): string {
@@ -41,7 +44,7 @@ function formatRelativeTime(timestamp: number): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-export function RichNotesTab() {
+export function RichNotesTab({ isActive = true }: { isActive?: boolean }) {
   const [notes, setNotes] = useState<NoteItem[]>(() => getStoredNotes());
   const [activeNoteId, setActiveNoteId] = useState<string | null>(() => {
     try {
@@ -58,6 +61,17 @@ export function RichNotesTab() {
     return localStorage.getItem('notes_widget_pinned_id');
   });
 
+  const syncTimeoutRef = useRef<any>(null);
+
+  const flushSync = (currentNotes: NoteItem[]) => {
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+    saveStoredNotes(currentNotes);
+    syncNotesToNative(currentNotes);
+  };
+
   const handleCreateNote = () => {
     const newNote: NoteItem = {
       id: `note-${Date.now()}`,
@@ -69,14 +83,66 @@ export function RichNotesTab() {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    setNotes((prevNotes) => [newNote, ...prevNotes]);
+    const nextNotes = [newNote, ...notes];
+    setNotes(nextNotes);
+    flushSync(nextNotes);
     setActiveNoteId(newNote.id);
   };
 
+  // High-performance debounced persistence (prevents keystroke freeze & IPC stutter)
   useEffect(() => {
-    saveStoredNotes(notes);
-    syncNotesToNative(notes);
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+    syncTimeoutRef.current = setTimeout(() => {
+      saveStoredNotes(notes);
+      syncNotesToNative(notes);
+    }, 450);
+
+    return () => {
+      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+    };
   }, [notes]);
+
+  // Intercept Android hardware / gesture back button to close opened note instead of exiting to Home
+  useEffect(() => {
+    const handleSubViewBack = (e: any) => {
+      if (!isActive) return;
+      if (e.detail?.activeModule && e.detail.activeModule !== 'notes') return;
+      if (activeNoteId) {
+        e.preventDefault();
+        flushSync(notes);
+        document.body.classList.remove('keyboard-open');
+        window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
+        const active = document.activeElement as HTMLElement | null;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+          active.blur();
+        }
+        setActiveNoteId(null);
+      }
+    };
+    window.addEventListener('app-subview-back', handleSubViewBack as EventListener);
+    return () => {
+      window.removeEventListener('app-subview-back', handleSubViewBack as EventListener);
+    };
+  }, [activeNoteId, notes]);
+
+  // Ensure keyboard avoidance class is cleared when note editor closes or tab unmounts
+  useEffect(() => {
+    if (!activeNoteId) {
+      document.body.classList.remove('keyboard-open');
+      window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+        active.blur();
+      }
+    }
+  }, [activeNoteId]);
+
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove('keyboard-open');
+      window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
+    };
+  }, []);
 
   useEffect(() => {
     const handleOpenNote = (e: any) => {
@@ -227,25 +293,35 @@ export function RichNotesTab() {
   };
 
   // --------------------------------------------------------------------------
-  // 1. FOCUSED NOTE EDITOR VIEW (Clean, Distraction-free)
+  // 1. FOCUSED NOTE EDITOR VIEW (Clean, Distraction-free, Smooth 120 FPS)
   // --------------------------------------------------------------------------
   if (activeNote) {
     const cat = NOTE_CATEGORIES[activeNote.category] || NOTE_CATEGORIES.personal;
 
     return (
-      <div className="space-y-3 pb-24 max-w-4xl mx-auto animate-fade-in select-none">
+      <div className="space-y-3 pb-28 max-w-4xl mx-auto">
         {/* Top Action Bar */}
-        <div className="rounded-2xl liquid-glass liquid-specular p-3 border border-white/40 dark:border-white/10 flex items-center justify-between gap-2 shadow-md">
+        <div className="rounded-2xl liquid-glass liquid-specular p-2.5 sm:p-3 border border-white/40 dark:border-white/10 flex items-center justify-between gap-2 shadow-md select-none">
           <button
             type="button"
-            onClick={() => setActiveNoteId(null)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-800 dark:text-slate-200 active:scale-95 transition cursor-pointer"
+            onClick={() => {
+              flushSync(notes);
+              document.body.classList.remove('keyboard-open');
+              window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
+              const active = document.activeElement as HTMLElement | null;
+              if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+                active.blur();
+              }
+              setActiveNoteId(null);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-800 dark:text-slate-200 active:scale-95 transition cursor-pointer shrink-0"
+            title="Return to notes list"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Notes</span>
           </button>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
             {/* Category Dropdown */}
             <select
               value={activeNote.category}
@@ -263,6 +339,54 @@ export function RichNotesTab() {
               ))}
             </select>
 
+            {/* Bold Toggle Button (Repositioned to top action bar as requested) */}
+            <button
+              type="button"
+              onClick={() => handleInsertText('**', '**')}
+              className="p-2 rounded-xl liquid-glass-btn text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-95 cursor-pointer font-bold"
+              title="Bold text (**selection**)"
+            >
+              <Bold className="w-4 h-4 stroke-[2.5]" />
+            </button>
+
+            {/* Expanded Copy Note Button with Text */}
+            <button
+              type="button"
+              onClick={handleCopyNote}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-95 cursor-pointer"
+              title="Copy entire note"
+            >
+              {copiedFeedback ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedFeedback ? 'Copied' : 'Copy'}</span>
+            </button>
+
+            {/* Expanded Download / Export PDF Button with Text */}
+            <button
+              type="button"
+              onClick={() => exportNoteAsPdf(activeNote)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-95 cursor-pointer"
+              title="Export note as formatted PDF"
+            >
+              <FileDown className="w-3.5 h-3.5 text-rose-500" />
+              <span>Download PDF</span>
+            </button>
+
+            {/* Export Markdown (.md) */}
+            <button
+              type="button"
+              onClick={() => {
+                const mdBlob = new Blob([`# ${activeNote.title || 'Untitled Note'}\n\n${activeNote.content}`], {
+                  type: 'text/markdown;charset=utf-8',
+                });
+                saveAndDownloadFile(mdBlob, `${activeNote.title || 'note'}.md`);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-95 cursor-pointer"
+              title="Download note as Markdown file"
+            >
+              <FileCode className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Download .md</span>
+            </button>
+
             {/* Pin Toggle */}
             <button
               type="button"
@@ -273,45 +397,6 @@ export function RichNotesTab() {
               title={activeNote.isPinned ? 'Unpin Note' : 'Pin Note'}
             >
               <Pin className={`w-4 h-4 ${activeNote.isPinned ? 'fill-current' : ''}`} />
-            </button>
-
-            {/* Pin to Home Screen Widget */}
-            <button
-              type="button"
-              onClick={(e) => handleToggleWidgetPin(activeNote.id, e)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer ${
-                widgetPinnedNoteId === activeNote.id
-                  ? 'bg-purple-600 text-white shadow-md ring-2 ring-purple-400/40'
-                  : 'liquid-glass-btn text-slate-700 dark:text-slate-300'
-              }`}
-              title={
-                widgetPinnedNoteId === activeNote.id
-                  ? 'Pinned to Home Screen Widget (Tap to unpin)'
-                  : 'Pin to Home Screen Widget'
-              }
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>{widgetPinnedNoteId === activeNote.id ? '📱 On Widget' : 'Pin to Widget'}</span>
-            </button>
-
-            {/* Copy Note */}
-            <button
-              type="button"
-              onClick={handleCopyNote}
-              className="p-2 rounded-xl liquid-glass-btn text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition active:scale-95 cursor-pointer"
-              title="Copy entire note"
-            >
-              {copiedFeedback ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-            </button>
-
-            {/* PDF Export */}
-            <button
-              type="button"
-              onClick={() => exportNoteAsPdf(activeNote)}
-              className="p-2 rounded-xl liquid-glass-btn text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition active:scale-95 cursor-pointer"
-              title="Export as PDF"
-            >
-              <FileDown className="w-4 h-4" />
             </button>
 
             {/* Delete Note */}
@@ -327,30 +412,22 @@ export function RichNotesTab() {
         </div>
 
         {/* Note Writing Surface */}
-        <div className="rounded-3xl liquid-glass-card liquid-specular p-5 sm:p-6 border border-white/40 dark:border-white/10 space-y-4 shadow-xl flex flex-col min-h-[500px]">
+        <div className="rounded-3xl liquid-glass-card liquid-specular p-5 sm:p-6 border border-white/40 dark:border-white/10 space-y-3.5 shadow-xl flex flex-col min-h-[500px] select-text">
           {/* Note Title Input */}
           <input
             type="text"
             value={activeNote.title}
             onChange={(e) => handleUpdateActiveNote({ title: e.target.value })}
             placeholder="Note Title..."
-            className="w-full bg-transparent text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 placeholder-slate-400 outline-none pb-2 border-b border-black/5 dark:border-white/10"
+            className="w-full bg-transparent text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 placeholder-slate-400 outline-none pb-2 border-b border-black/5 dark:border-white/10 select-text"
           />
 
-          {/* Quick Writing Shortcuts */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 text-xs">
-            <button
-              type="button"
-              onClick={() => handleInsertText('**', '**')}
-              className="px-2.5 py-1 rounded-lg liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1"
-            >
-              <Bold className="w-3.5 h-3.5" />
-              <span>Bold</span>
-            </button>
+          {/* Quick List & Task Shortcuts (Clean without H1/H2/H3 buttons) */}
+          <div className="flex flex-wrap items-center gap-1.5 py-0.5 text-xs select-none">
             <button
               type="button"
               onClick={() => handleInsertText('- ')}
-              className="px-2.5 py-1 rounded-lg liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1"
+              className="px-3 py-1 rounded-xl liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
             >
               <List className="w-3.5 h-3.5" />
               <span>Bullet</span>
@@ -358,38 +435,29 @@ export function RichNotesTab() {
             <button
               type="button"
               onClick={() => handleInsertText('- [ ] ')}
-              className="px-2.5 py-1 rounded-lg liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1"
+              className="px-3 py-1 rounded-xl liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
             >
               <CheckSquare className="w-3.5 h-3.5" />
-              <span>Task</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInsertText('# ')}
-              className="px-2.5 py-1 rounded-lg liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold"
-            >
-              H1
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInsertText('## ')}
-              className="px-2.5 py-1 rounded-lg liquid-glass-btn text-slate-700 dark:text-slate-300 font-bold"
-            >
-              H2
+              <span>Task List</span>
             </button>
           </div>
 
-          {/* Note Content Textarea */}
+          {/* Note Content Textarea (Smooth native scrolling, touch optimized) */}
           <textarea
             id="noteContentArea"
             value={activeNote.content}
             onChange={(e) => handleUpdateActiveNote({ content: e.target.value })}
             placeholder="Type your notes, markdown, tasks, or Kannada text here..."
-            className="w-full flex-1 min-h-[360px] bg-transparent text-sm sm:text-base text-slate-800 dark:text-slate-200 placeholder-slate-400 outline-none leading-relaxed resize-none font-sans"
+            className="w-full flex-1 min-h-[380px] bg-transparent text-sm sm:text-base text-slate-800 dark:text-slate-200 placeholder-slate-400 outline-none leading-relaxed resize-none font-sans select-text scroll-smooth"
+            style={{
+              WebkitOverflowScrolling: 'touch',
+              overscrollBehaviorY: 'contain',
+              touchAction: 'pan-y',
+            }}
           />
 
           {/* Footer Metadata */}
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-black/5 dark:border-white/10">
+          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-black/5 dark:border-white/10 select-none">
             <span className="flex items-center gap-1.5 font-semibold">
               <span className={`w-2 h-2 rounded-full ${cat.dotColor}`} />
               {cat.label}
@@ -425,14 +493,55 @@ export function RichNotesTab() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCreateNote}
-            className="px-4 py-2 rounded-2xl liquid-glass-accent text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-md active:scale-95 transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>New Note</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <label className="px-3.5 py-2 rounded-2xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white transition active:scale-95 cursor-pointer shadow-sm flex items-center gap-1.5">
+              <Upload className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Import .md</span>
+              <input
+                type="file"
+                accept=".md,.markdown,.txt"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = (event) => {
+                    const text = event.target?.result as string;
+                    if (text !== undefined) {
+                      const titleMatch = text.match(/^#\s+(.+)$/m);
+                      const title = titleMatch ? titleMatch[1].trim() : file.name.replace(/\.[^/.]+$/, '');
+                      const content = text.replace(/^#\s+.+\n?/, '').trim();
+                      const importedNote: NoteItem = {
+                        id: `note-${Date.now()}`,
+                        title,
+                        content,
+                        category: 'personal',
+                        isPinned: false,
+                        isFavorite: false,
+                        createdAt: Date.now(),
+                        updatedAt: Date.now(),
+                      };
+                      const next = [importedNote, ...notes];
+                      setNotes(next);
+                      flushSync(next);
+                      setActiveNoteId(importedNote.id);
+                    }
+                  };
+                  reader.readAsText(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={handleCreateNote}
+              className="px-4 py-2 rounded-2xl liquid-glass-accent text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-md active:scale-95 transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>New Note</span>
+            </button>
+          </div>
         </div>
 
         {/* Live Search Input */}
@@ -457,7 +566,7 @@ export function RichNotesTab() {
         </div>
 
         {/* Category Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
           <button
             type="button"
             onClick={() => setSelectedCategory('all')}

@@ -108,6 +108,7 @@ public class TaskReminderOverlayActivity extends AppCompatActivity {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && taskId != null) {
+                nm.cancel(taskId.hashCode() & 0x7FFFFFFF);
                 nm.cancel(taskId.hashCode());
                 nm.cancel(999);
             }

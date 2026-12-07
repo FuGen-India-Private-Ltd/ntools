@@ -90,6 +90,24 @@ describe('Calculator Engine & Operator Chaining', () => {
     expect(evaluateMathExpression('50%').result).toBe('0.5');
     expect(evaluateMathExpression('200×10%').result).toBe('20');
     expect(evaluateMathExpression('100÷10%').result).toBe('1000');
+    // Commercial / everyday addition & subtraction percentages
+    expect(evaluateMathExpression('100+10%').result).toBe('110');
+    expect(evaluateMathExpression('100-20%').result).toBe('80');
+    expect(evaluateMathExpression('250+18%').result).toBe('295');
+  });
+
+  it('handles multi-argument functions: mod, pow, min, max', () => {
+    expect(evaluateMathExpression('mod(10, 3)').result).toBe('1');
+    expect(evaluateMathExpression('mod(14, 5)').result).toBe('4');
+    expect(evaluateMathExpression('pow(2, 5)').result).toBe('32');
+    expect(evaluateMathExpression('min(15, 3, 9)').result).toBe('3');
+    expect(evaluateMathExpression('max(15, 3, 9)').result).toBe('15');
+  });
+
+  it('sanitizes trailing operators gracefully on evaluation', () => {
+    expect(evaluateMathExpression('5+').result).toBe('5');
+    expect(evaluateMathExpression('10×').result).toBe('10');
+    expect(evaluateMathExpression('8-').result).toBe('8');
   });
 
   it('eliminates IEEE-754 precision artifacts', () => {

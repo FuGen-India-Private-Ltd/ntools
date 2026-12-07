@@ -26,6 +26,9 @@ public class NotesWidget extends AppWidgetProvider {
         String action = intent.getAction();
 
         if (ACTION_PREV_NOTE.equals(action) || ACTION_NEXT_NOTE.equals(action)) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
             int appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
             if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 cycleWidgetNote(context, appWidgetId, ACTION_NEXT_NOTE.equals(action));
@@ -67,6 +70,12 @@ public class NotesWidget extends AppWidgetProvider {
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager appWidgetManager, int appWidgetId, android.os.Bundle newOptions) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions);
+        updateAppWidget(context, appWidgetManager, appWidgetId);
     }
 
     public static void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
@@ -150,6 +159,7 @@ public class NotesWidget extends AppWidgetProvider {
             prevIntent.setPackage(context.getPackageName());
             prevIntent.setData(Uri.parse("notes://prev/" + appWidgetId));
             prevIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+            WidgetSecurityHelper.secureIntent(context, prevIntent);
             PendingIntent prevPI = PendingIntent.getBroadcast(context, 6000 + appWidgetId, prevIntent, immutableFlags);
             views.setOnClickPendingIntent(R.id.btn_note_prev, prevPI);
 
@@ -159,10 +169,29 @@ public class NotesWidget extends AppWidgetProvider {
             nextIntent.setPackage(context.getPackageName());
             nextIntent.setData(Uri.parse("notes://next/" + appWidgetId));
             nextIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+            WidgetSecurityHelper.secureIntent(context, nextIntent);
             PendingIntent nextPI = PendingIntent.getBroadcast(context, 7000 + appWidgetId, nextIntent, immutableFlags);
             views.setOnClickPendingIntent(R.id.btn_note_next, nextPI);
 
             WidgetThemeHelper.applyTheme(context, views, R.id.widget_notes_root, new int[]{R.id.widget_note_title}, null);
+
+            // Dynamically scale text size & maxLines based on widget dimensions
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+                android.os.Bundle options = appWidgetManager.getAppWidgetOptions(appWidgetId);
+                int minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 100);
+                int minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180);
+
+                float titleSize = minHeight >= 180 ? 17f : (minHeight >= 120 ? 15f : 13.5f);
+                float bodySize = minHeight >= 180 ? 14.5f : (minHeight >= 120 ? 13f : 11.5f);
+                int maxBodyLines = Math.max(2, (minHeight - 56) / 18);
+                if (minWidth >= 250 && minHeight >= 150) {
+                    maxBodyLines = Math.max(maxBodyLines, 8);
+                }
+
+                views.setTextViewTextSize(R.id.widget_note_title, android.util.TypedValue.COMPLEX_UNIT_SP, titleSize);
+                views.setTextViewTextSize(R.id.widget_note_snippet, android.util.TypedValue.COMPLEX_UNIT_SP, bodySize);
+                views.setInt(R.id.widget_note_snippet, "setMaxLines", maxBodyLines);
+            }
 
             appWidgetManager.updateAppWidget(appWidgetId, views);
         } catch (Exception ignored) {}

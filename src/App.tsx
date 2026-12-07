@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useTransition, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { translations, Language } from './lib/i18n';
 import { CircularArcNavigator, AppModule } from './components/CircularArcNavigator';
 import { DashboardHome } from './components/DashboardHome';
@@ -7,12 +7,15 @@ import { Capacitor } from '@capacitor/core';
 import {
   triggerSyncAllWidgets,
   syncAlarmsToNative,
+  getAlarmsFromNative,
+  syncCalendarToNative,
   checkOverlayPermissionNative,
   requestOverlayPermissionNative,
   checkExactAlarmPermissionNative,
   requestExactAlarmPermissionNative,
   checkBatteryOptimizationExemptNative,
   requestBatteryOptimizationExemptionNative,
+  openAutoStartSettingsNative,
   checkAllStartupPermissionsNative,
   requestNotificationPermissionNative,
   requestAudioPermissionNative,
@@ -24,9 +27,14 @@ import {
 } from './lib/widgetSyncBridge';
 import { parseDeepLinkRoute, dispatchRouteFeatureEvents } from './lib/widgetRouting';
 import { AlarmItem, getStoredAlarms, saveStoredAlarms } from './lib/timeAndClock';
+import { getStoredCalendarEvents } from './lib/calendarStorage';
 import { audioAlerts } from './lib/audioAlerts';
 import { ActiveAlarmRingingModal } from './components/ActiveAlarmRingingModal';
 import { ArcSliderTutorialModal } from './components/ArcSliderTutorialModal';
+import { GetStartedModal } from './components/GetStartedModal';
+import { lockBodyScroll, unlockBodyScroll } from './lib/scrollLock';
+
+export const CURRENT_APP_VERSION = '1.0.0';
 
 // High-Performance Dynamic Code-Splitting: Only DashboardHome is bundled statically;
 // All specialized modules load on-demand in the background for instant app cold-boot
@@ -40,7 +48,6 @@ const CalendarPlannerTab = React.lazy(() => import('./components/CalendarPlanner
 const WidgetStudioTab = React.lazy(() => import('./components/WidgetStudioTab').then((m) => ({ default: m.WidgetStudioTab })));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const VoiceRecorderTab = React.lazy(() => import('./components/VoiceRecorderTab').then((m) => ({ default: m.VoiceRecorderTab })));
-const CompassTab = React.lazy(() => import('./components/CompassTab').then((m) => ({ default: m.CompassTab })));
 import {
   Sun,
   Moon,
@@ -60,7 +67,6 @@ import {
   Sliders,
   Settings,
   Mic,
-  Compass,
   Bell,
   BatteryCharging,
   Layers,
@@ -82,12 +88,10 @@ const MODULE_METADATA: Record<
   widgets: { titleEn: 'Widget Studio', titleKn: 'ವಿಜೆಟ್ ಸ್ಟುಡಿಯೋ', icon: Sliders, colorClass: 'text-pink-500' },
   settings: { titleEn: 'Preferences', titleKn: 'ಸೆಟ್ಟಿಂಗ್ಸ್', icon: Settings, colorClass: 'text-slate-500' },
   recorder: { titleEn: 'Voice Recorder', titleKn: 'ಧ್ವನಿ ರೆಕಾರ್ಡರ್', icon: Mic, colorClass: 'text-rose-500' },
-  compass: { titleEn: 'Compass & Level', titleKn: 'ದಿಕ್ಸೂಚಿ & ಮಟ್ಟ', icon: Compass, colorClass: 'text-emerald-500' },
 };
 
 const TAB_ORDER: AppModule[] = [
   'dashboard',
-  'converter',
   'files',
   'tasks',
   'clock',
@@ -96,11 +100,19 @@ const TAB_ORDER: AppModule[] = [
   'calendar',
   'widgets',
   'recorder',
-  'compass',
   'settings',
+  'converter',
 ];
 
-export function App() {
+export // Stable zero-layout-shift Suspense fallback that matches natural tab content height
+const TabSkeletonFallback = () => (
+  <div className="w-full min-h-[75vh] flex flex-col gap-4 animate-pulse pt-2 pointer-events-none select-none">
+    <div className="h-28 w-full rounded-3xl liquid-glass border border-white/20 dark:border-white/5 opacity-50" />
+    <div className="h-64 w-full rounded-3xl liquid-glass border border-white/20 dark:border-white/5 opacity-40" />
+  </div>
+);
+
+function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('kannada_lang');
     return saved === 'kn' ? 'kn' : 'en';
@@ -123,7 +135,6 @@ export function App() {
   const pendingNavRafRef = useRef<number | null>(null);
 
 
-  const [, startTransition] = useTransition();
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('kannada_theme');
@@ -136,11 +147,38 @@ export function App() {
     return saved === 'pdf' ? 'pdf' : 'converter';
   });
 
+  const [mountedModules, setMountedModules] = useState<Set<AppModule>>(() => new Set([activeModule, 'dashboard']));
+
+  useEffect(() => {
+    setMountedModules((prev) => {
+      if (prev.has(activeModule)) return prev;
+      const next = new Set(prev);
+      next.add(activeModule);
+      return next;
+    });
+  }, [activeModule]);
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [activeRingingAlarm, setActiveRingingAlarm] = useState<AlarmItem | null>(null);
   const lastTriggeredMinuteRef = useRef<string>('');
 
   const [showEntrancePermissionModal, setShowEntrancePermissionModal] = useState<boolean>(false);
+  const [showGetStartedModal, setShowGetStartedModal] = useState<boolean>(() => {
+    try {
+      const acceptedVersion = localStorage.getItem('ntools_terms_accepted_version');
+      return !acceptedVersion || acceptedVersion !== CURRENT_APP_VERSION;
+    } catch {
+      return false;
+    }
+  });
+  const [isUpdateMode, setIsUpdateMode] = useState<boolean>(() => {
+    try {
+      const acceptedVersion = localStorage.getItem('ntools_terms_accepted_version');
+      return !!acceptedVersion && acceptedVersion !== CURRENT_APP_VERSION;
+    } catch {
+      return false;
+    }
+  });
   const [hasOverlayPermission, setHasOverlayPermission] = useState<boolean>(true);
   const [hasExactAlarmPermission, setHasExactAlarmPermission] = useState<boolean>(true);
   const [startupPerms, setStartupPerms] = useState<{
@@ -149,7 +187,11 @@ export function App() {
     overlay: boolean;
     notifications: boolean;
     audioRecord: boolean;
+    fullScreenIntent?: boolean;
     allEssentialGranted: boolean;
+    manufacturer?: string;
+    brand?: string;
+    isOemAutostartRecommended?: boolean;
   }>({
     exactAlarm: true,
     batteryExempt: true,
@@ -205,6 +247,7 @@ export function App() {
 
   useEffect(() => {
     const handleRouteString = (rawRoute: string) => {
+      if (isInternalNavRef.current) return;
       const parsed = parseDeepLinkRoute(rawRoute);
       if (parsed.module) {
         setActiveModule(parsed.module);
@@ -242,27 +285,68 @@ export function App() {
     };
   }, []);
 
-  // Preload all module code chunks in background during idle time so tab switches are instantaneous
+  // Calm, staggered module preloading so the JavaScript thread is never choked
   useEffect(() => {
-    const preloadModules = () => {
-      import('./components/DualPaneConverter');
-      import('./components/FilesHubTab');
-      import('./components/TasksTab');
-      import('./components/ClockSuiteTab');
-      import('./components/RichNotesTab');
-      import('./components/SmartCalculatorTab');
-      import('./components/CalendarPlannerTab');
-      import('./components/WidgetStudioTab');
-      import('./components/VoiceRecorderTab');
-      import('./components/CompassTab');
-      import('./components/SettingsPage');
-    };
+    const modulesToPreload = [
+      () => import('./components/DualPaneConverter'),
+      () => import('./components/FilesHubTab'),
+      () => import('./components/TasksTab'),
+      () => import('./components/ClockSuiteTab'),
+      () => import('./components/RichNotesTab'),
+      () => import('./components/SmartCalculatorTab'),
+      () => import('./components/CalendarPlannerTab'),
+      () => import('./components/WidgetStudioTab'),
+      () => import('./components/VoiceRecorderTab'),
+      () => import('./components/SettingsPage'),
+    ];
 
-    if ('requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(preloadModules);
-    } else {
-      const timer = setTimeout(preloadModules, 800);
-      return () => clearTimeout(timer);
+    const timers: any[] = [];
+    modulesToPreload.forEach((loader, i) => {
+      const t = setTimeout(() => {
+        if ('requestIdleCallback' in window) {
+          (window as any).requestIdleCallback(() => loader().catch(() => {}));
+        } else {
+          loader().catch(() => {});
+        }
+      }, 500 + i * 200);
+      timers.push(t);
+    });
+
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
+  // Bidirectional alarm synchronization with Native SharedPreferences
+  const reconcileAlarms = useCallback(async () => {
+    try {
+      const nativeAlarms = await getAlarmsFromNative();
+      const stored = getStoredAlarms();
+
+      if (nativeAlarms && nativeAlarms.length > 0) {
+        if (!stored || stored.length === 0) {
+          saveStoredAlarms(nativeAlarms);
+        } else {
+          // Merge enabled states from native if modified natively (e.g., dismissed or toggled via widget)
+          const merged = stored.map((loc) => {
+            const nat = nativeAlarms.find((n: any) => n.id === loc.id);
+            if (nat) {
+              return { ...loc, isEnabled: nat.isEnabled };
+            }
+            return loc;
+          });
+          for (const nat of nativeAlarms) {
+            if (!merged.some((m) => m.id === nat.id)) {
+              merged.push(nat);
+            }
+          }
+          saveStoredAlarms(merged);
+          await syncAlarmsToNative(merged);
+          return;
+        }
+      } else if (stored && stored.length > 0) {
+        await syncAlarmsToNative(stored);
+      }
+    } catch (e) {
+      console.debug('Alarm reconciliation notice:', e);
     }
   }, []);
 
@@ -289,16 +373,12 @@ export function App() {
       if (perms.allEssentialGranted) {
         setShowEntrancePermissionModal(false);
       }
-      try {
-        const stored = getStoredAlarms();
-        if (stored && stored.length > 0) {
-          syncAlarmsToNative(stored);
-        }
-      } catch (e) {}
+      reconcileAlarms();
     };
 
     window.addEventListener('focus', onFocusOrResume);
     window.addEventListener('permissions-updated', onFocusOrResume);
+    window.addEventListener('alarms-updated', reconcileAlarms);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         onFocusOrResume();
@@ -310,8 +390,32 @@ export function App() {
       clearTimeout(timer);
       window.removeEventListener('focus', onFocusOrResume);
       window.removeEventListener('permissions-updated', onFocusOrResume);
+      window.removeEventListener('alarms-updated', reconcileAlarms);
       document.removeEventListener('visibilitychange', onVisibility);
     };
+  }, []);
+
+  useEffect(() => {
+    if (showEntrancePermissionModal || showGetStartedModal || isDialTutorialOpen) {
+      lockBodyScroll();
+      return () => {
+        unlockBodyScroll();
+      };
+    }
+  }, [showEntrancePermissionModal, showGetStartedModal, isDialTutorialOpen]);
+
+  const handleAcceptGetStarted = useCallback(() => {
+    try {
+      localStorage.setItem('ntools_terms_accepted_version', CURRENT_APP_VERSION);
+      localStorage.setItem('entrance_permissions_v2_dismissed', 'true');
+    } catch {}
+    setShowGetStartedModal(false);
+  }, []);
+
+  useEffect(() => {
+    const handleOpenGetStarted = () => setShowGetStartedModal(true);
+    window.addEventListener('open-get-started', handleOpenGetStarted);
+    return () => window.removeEventListener('open-get-started', handleOpenGetStarted);
   }, []);
 
   const handleRequestPermission = useCallback(async (action: () => Promise<any>) => {
@@ -354,23 +458,19 @@ export function App() {
         const currentIdx = TAB_ORDER.indexOf(activeModuleRef.current);
         const newIdx = TAB_ORDER.indexOf(route);
         const dir = currentIdx !== -1 && newIdx !== -1 ? (newIdx > currentIdx ? 'right' : 'left') : 'fade';
-        startTransition(() => {
-          setSlideDirection(dir);
-          setActiveModule(route);
-        });
+        setSlideDirection(dir);
+        setActiveModule(route);
       }
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [startTransition]);
+  }, []);
 
   // Sync widgets & alarms on mount
   useEffect(() => {
+    reconcileAlarms();
     try {
-      const stored = getStoredAlarms();
-      if (stored && stored.length > 0) {
-        syncAlarmsToNative(stored);
-      }
+      syncCalendarToNative(getStoredCalendarEvents());
     } catch (e) {}
     triggerSyncAllWidgets();
 
@@ -399,57 +499,44 @@ export function App() {
 
   // Global focus listener for instant soft-keyboard state detection
   useEffect(() => {
-    const handleGlobalTouchStart = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
-          target.getAttribute('contenteditable') === 'true')
-      ) {
+    const checkViewportKeyboard = () => {
+      const active = document.activeElement as HTMLElement | null;
+      const isInput =
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.isContentEditable ||
+          active.getAttribute('contenteditable') === 'true');
+      const currentH = window.visualViewport?.height || window.innerHeight;
+      const diff = window.innerHeight - currentH;
+      if (diff > 240 && isInput) {
         document.body.classList.add('keyboard-open');
+      } else if (diff <= 200 || !isInput) {
+        document.body.classList.remove('keyboard-open');
+        window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
       }
     };
 
-    const handleFocusIn = (e: FocusEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
-          target.getAttribute('contenteditable') === 'true')
-      ) {
-        document.body.classList.add('keyboard-open');
-      }
+    const onNativeShow = () => document.body.classList.add('keyboard-open');
+    const onNativeHide = () => {
+      document.body.classList.remove('keyboard-open');
+      window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
     };
 
-    let focusOutTimer: any = null;
-    const handleFocusOut = () => {
-      if (focusOutTimer) clearTimeout(focusOutTimer);
-      focusOutTimer = setTimeout(() => {
-        const active = document.activeElement as HTMLElement | null;
-        const isStillInput =
-          active &&
-          (active.tagName === 'INPUT' ||
-            active.tagName === 'TEXTAREA' ||
-            active.isContentEditable ||
-            active.getAttribute('contenteditable') === 'true');
-        if (!isStillInput) {
-          document.body.classList.remove('keyboard-open');
-        }
-      }, 100);
-    };
+    window.addEventListener('resize', checkViewportKeyboard);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', checkViewportKeyboard);
+    }
+    window.addEventListener('native-keyboard-show', onNativeShow);
+    window.addEventListener('native-keyboard-hide', onNativeHide);
 
-    window.addEventListener('touchstart', handleGlobalTouchStart, { capture: true, passive: true });
-    window.addEventListener('focusin', handleFocusIn, true);
-    window.addEventListener('focusout', handleFocusOut, true);
     return () => {
-      if (focusOutTimer) clearTimeout(focusOutTimer);
-      window.removeEventListener('touchstart', handleGlobalTouchStart, { capture: true });
-      window.removeEventListener('focusin', handleFocusIn, true);
-      window.removeEventListener('focusout', handleFocusOut, true);
+      window.removeEventListener('resize', checkViewportKeyboard);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', checkViewportKeyboard);
+      }
+      window.removeEventListener('native-keyboard-show', onNativeShow);
+      window.removeEventListener('native-keyboard-hide', onNativeHide);
     };
   }, []);
 
@@ -536,7 +623,7 @@ export function App() {
       {
         id: `alarm-dismiss-${Date.now()}`,
         type: 'info',
-        title: '🔔 Alarm Dismissed',
+        title: 'Alarm Dismissed',
         description: 'Alarm has been stopped.',
       },
       ...prev,
@@ -581,12 +668,46 @@ export function App() {
     ]);
   };
 
-  const handleSelectModule = useCallback((mod: AppModule) => {
+  const navHistoryRef = useRef<AppModule[]>(['dashboard']);
+
+  const handleSelectModule = useCallback((mod: AppModule, isBack: boolean = false) => {
+    // Unconditionally dismiss any lingering software keyboard state on tab change
+    document.body.classList.remove('keyboard-open');
+    window.dispatchEvent(new CustomEvent('app-reset-keyboard'));
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
+      activeEl.blur();
+    }
+
     const current = activeModuleRef.current;
     if (mod === current) return;
+
+    // Immediately mark target module as mounted synchronously before re-render
+    setMountedModules((prev) => {
+      if (prev.has(mod)) return prev;
+      const next = new Set(prev);
+      next.add(mod);
+      return next;
+    });
+
+    if (!isBack) {
+      if (mod === 'dashboard') {
+        // Navigating directly to dashboard resets history stack
+        navHistoryRef.current = ['dashboard'];
+      } else {
+        const history = navHistoryRef.current;
+        if (history.length === 0 || history[history.length - 1] !== current) {
+          history.push(current);
+        }
+        if (history.length > 30) {
+          history.shift();
+        }
+      }
+    }
+
     const currentIdx = TAB_ORDER.indexOf(current);
     const newIdx = TAB_ORDER.indexOf(mod);
-    const dir = currentIdx !== -1 && newIdx !== -1 ? (newIdx > currentIdx ? 'right' : 'left') : 'fade';
+    const dir = isBack ? 'left' : (currentIdx !== -1 && newIdx !== -1 ? (newIdx > currentIdx ? 'right' : 'left') : 'fade');
 
     if (pendingNavRafRef.current) {
       cancelAnimationFrame(pendingNavRafRef.current);
@@ -603,12 +724,10 @@ export function App() {
       isInternalNavRef.current = false;
     }, 120);
 
-    // Instant non-blocking tab switch with zero lag or frame drop
+    // Instant synchronous tab switch with zero lag or frame drop
     setSlideDirection(dir);
-    startTransition(() => {
-      setActiveModule(mod);
-    });
-  }, [startTransition]);
+    setActiveModule(mod);
+  }, []);
 
   // --------------------------------------------------------------------------
   // Android Hardware / Gesture Back Navigation & Double-Tap Exit
@@ -632,9 +751,30 @@ export function App() {
         return true;
       }
 
-      // 3. If on any tool / subpage, navigate back to 'dashboard' (Home)
+      // 2b. Allow active subview (e.g. an opened note editor, add modal, or inner view) to handle back first
+      const subviewHandled = !window.dispatchEvent(
+        new CustomEvent('app-subview-back', {
+          cancelable: true,
+          detail: { activeModule: activeModuleRef.current },
+        })
+      );
+      if (subviewHandled) {
+        return true;
+      }
+
+      // 3. Step back in navigation history stack
+      const history = navHistoryRef.current;
+      while (history.length > 0) {
+        const prev = history.pop();
+        if (prev && prev !== activeModuleRef.current) {
+          handleSelectModule(prev, true);
+          return true;
+        }
+      }
+
+      // Fallback: if not on dashboard, return to dashboard
       if (activeModuleRef.current !== 'dashboard') {
-        handleSelectModule('dashboard');
+        handleSelectModule('dashboard', true);
         return true;
       }
 
@@ -686,8 +826,18 @@ export function App() {
         />
       )}
 
+      {/* Get Started / Welcome & Terms Onboarding Screen (Shown on first launch or after updates) */}
+      <GetStartedModal
+        isOpen={showGetStartedModal}
+        isUpdate={isUpdateMode}
+        version={CURRENT_APP_VERSION}
+        onAccept={handleAcceptGetStarted}
+        startupPerms={startupPerms}
+        onRequestPermission={handleRequestPermission}
+      />
+
       {/* Onboarding / Entrance Permission Modal for All Required System Access */}
-      {showEntrancePermissionModal && (
+      {!showGetStartedModal && showEntrancePermissionModal && (
         <div className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-xl flex items-center justify-center p-4 animate-fade-in overflow-y-auto">
           <div className="w-full max-w-md my-auto rounded-3xl liquid-glass liquid-specular border border-white/30 dark:border-white/15 shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4 animate-scale-up max-h-[92vh] flex flex-col">
             <div className="flex items-start justify-between gap-3 shrink-0">
@@ -778,6 +928,33 @@ export function App() {
                     Enable
                   </button>
                 )}
+              </div>
+
+              {/* 2b. Background Autostart (OEM Alarms Guarantee) */}
+              <div className="flex items-center justify-between p-3 rounded-2xl liquid-glass-card border border-amber-500/25 bg-amber-500/[0.03]">
+                <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                    <Zap className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 block truncate">
+                      {startupPerms.manufacturer && startupPerms.manufacturer !== 'Unknown' && startupPerms.manufacturer !== 'Browser'
+                        ? `${startupPerms.manufacturer} Autostart`
+                        : 'Background Autostart'}
+                    </span>
+                    <span className="text-[10.5px] text-slate-500 block truncate">
+                      Directly opens screen to enable autostart
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleRequestPermission(openAutoStartSettingsNative)}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold active:scale-95 transition shrink-0 shadow-sm"
+                >
+                  Open Screen
+                </button>
               </div>
 
               {/* 3. Overlay Permission */}
@@ -886,7 +1063,7 @@ export function App() {
                       detail: {
                         id: `modal-test-alarm-${Date.now()}`,
                         type: 'info',
-                        title: '⏰ Test Alarm Set for 1.5s!',
+                        title: 'Test Alarm Set for 1.5s',
                         description: 'Switch to home screen or another app now to see it pop up right on top!',
                       },
                     })
@@ -926,7 +1103,7 @@ export function App() {
 
       {/* Modern Apple Floating Capsule Navigation Island (Curved Pill, Not a Flat Rectangle) */}
       <div className="sticky top-2 sm:top-3 z-40 w-full px-3 sm:px-4 max-w-6xl mx-auto safe-top pointer-events-none">
-        <header className="w-full rounded-2xl sm:rounded-full liquid-glass liquid-specular border border-black/10 dark:border-white/15 px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 shadow-lg shadow-black/5 dark:shadow-black/70 pointer-events-auto transition-all">
+        <header className="w-full rounded-2xl sm:rounded-full liquid-glass liquid-specular border border-black/10 dark:border-white/15 px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 shadow-lg shadow-black/5 dark:shadow-black/70 pointer-events-auto">
           {/* Left: App Logo & Contextual Screen Breadcrumb */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div
@@ -976,8 +1153,7 @@ export function App() {
               className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1 rounded-full liquid-glass-card border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[10px] sm:text-xs font-bold transition hover:scale-105 active:scale-95 shadow-sm shrink-0 cursor-pointer"
               title={`Next Alarm: ${activeAlarmPreview.time} (${activeAlarmPreview.countdown}) - Tap to open Clock`}
             >
-              <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-              <AlarmClock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500 shrink-0" />
+              <AlarmClock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span>{activeAlarmPreview.time}</span>
               <span className="hidden xs:inline opacity-75 font-medium text-[10px] sm:text-[11px]">({activeAlarmPreview.countdown})</span>
             </button>
@@ -1052,43 +1228,136 @@ export function App() {
         ))}
       </div>
 
-      {/* Master Workspace View — Only Active Module Mounted for Minimal DOM & Peak 120 FPS Performance */}
-      <main
-        className={`flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-4 ${
-          activeModule === 'calc'
-            ? 'py-1 pb-24'
-            : activeModule === 'converter'
-            ? 'pb-24'
-            : 'pb-36 space-y-4'
-        }`}
-      >
-        <div key={activeModule} className={tabAnimClass}>
-          {activeModule === 'dashboard' ? (
+      {/* Master Workspace View — Persistent Tab Stack for 0ms Instant Switch & Zero Layout Shifts */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-2.5 sm:pt-3.5 pb-28 sm:pb-32">
+        <div className="tab-viewport relative w-full">
+          {/* Dashboard Home - Statically Bundled, Always Mounted */}
+          <div
+            className={`w-full ${activeModule === 'dashboard' ? 'block tab-pane-active' : 'hidden'}`}
+            style={{ display: activeModule === 'dashboard' ? 'block' : 'none' }}
+          >
             <DashboardHome
               lang={lang}
               onNavigate={handleSelectModule}
               onOpenTutorial={() => setIsDialTutorialOpen(true)}
             />
-          ) : (
-            <React.Suspense
-              fallback={
-                <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3 text-slate-500 dark:text-slate-400">
-                  <div className="w-8 h-8 rounded-full border-2 border-indigo-500/30 border-t-indigo-500 animate-spin" />
-                  <span className="text-xs font-semibold tracking-wide">Loading module...</span>
-                </div>
-              }
+          </div>
+
+          {/* DualPaneConverter */}
+          {mountedModules.has('converter') && (
+            <div
+              className={`w-full ${activeModule === 'converter' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'converter' ? 'block' : 'none' }}
             >
-              {activeModule === 'converter' && <DualPaneConverter t={t} />}
-              {activeModule === 'files' && <FilesHubTab />}
-              {activeModule === 'tasks' && <TasksTab />}
-              {activeModule === 'clock' && <ClockSuiteTab />}
-              {activeModule === 'notes' && <RichNotesTab />}
-              {activeModule === 'calc' && <SmartCalculatorTab />}
-              {activeModule === 'calendar' && <CalendarPlannerTab />}
-              {activeModule === 'widgets' && <WidgetStudioTab />}
-              {activeModule === 'recorder' && <VoiceRecorderTab />}
-              {activeModule === 'compass' && <CompassTab />}
-              {activeModule === 'settings' && (
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <DualPaneConverter t={t} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* FilesHubTab */}
+          {mountedModules.has('files') && (
+            <div
+              className={`w-full ${activeModule === 'files' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'files' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <FilesHubTab />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* TasksTab */}
+          {mountedModules.has('tasks') && (
+            <div
+              className={`w-full ${activeModule === 'tasks' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'tasks' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <TasksTab isActive={activeModule === 'tasks'} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* ClockSuiteTab */}
+          {mountedModules.has('clock') && (
+            <div
+              className={`w-full ${activeModule === 'clock' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'clock' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <ClockSuiteTab isActive={activeModule === 'clock'} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* RichNotesTab */}
+          {mountedModules.has('notes') && (
+            <div
+              className={`w-full ${activeModule === 'notes' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'notes' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <RichNotesTab isActive={activeModule === 'notes'} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* SmartCalculatorTab */}
+          {mountedModules.has('calc') && (
+            <div
+              className={`w-full ${activeModule === 'calc' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'calc' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <SmartCalculatorTab />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* CalendarPlannerTab */}
+          {mountedModules.has('calendar') && (
+            <div
+              className={`w-full ${activeModule === 'calendar' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'calendar' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <CalendarPlannerTab isActive={activeModule === 'calendar'} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* WidgetStudioTab */}
+          {mountedModules.has('widgets') && (
+            <div
+              className={`w-full ${activeModule === 'widgets' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'widgets' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <WidgetStudioTab />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* VoiceRecorderTab */}
+          {mountedModules.has('recorder') && (
+            <div
+              className={`w-full ${activeModule === 'recorder' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'recorder' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
+                <VoiceRecorderTab isActive={activeModule === 'recorder'} />
+              </React.Suspense>
+            </div>
+          )}
+
+          {/* SettingsPage */}
+          {mountedModules.has('settings') && (
+            <div
+              className={`w-full ${activeModule === 'settings' ? 'block tab-pane-active' : 'hidden'}`}
+              style={{ display: activeModule === 'settings' ? 'block' : 'none' }}
+            >
+              <React.Suspense fallback={<TabSkeletonFallback />}>
                 <SettingsPage
                   currentLang={lang}
                   onLanguageChange={(l) => {
@@ -1104,8 +1373,8 @@ export function App() {
                   }}
                   onOpenTutorial={() => setIsDialTutorialOpen(true)}
                 />
-              )}
-            </React.Suspense>
+              </React.Suspense>
+            </div>
           )}
         </div>
       </main>

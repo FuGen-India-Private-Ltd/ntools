@@ -327,7 +327,7 @@ export function PdfEditorTab({ initialBlob, initialFileName, onClearInitial }: P
       }
 
       const editedBytes = await workingDoc.save();
-      const editedBlob = new Blob([editedBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+      const editedBlob = new Blob([editedBytes as any], { type: 'application/pdf' });
 
       const baseName = pdfFileName.replace(/\.pdf$/i, '');
       const outFileName = `${baseName}_edited.pdf`;
@@ -338,7 +338,7 @@ export function PdfEditorTab({ initialBlob, initialFileName, onClearInitial }: P
       // Update preview with newly saved document
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(URL.createObjectURL(editedBlob));
-      originalBytesRef.current = (editedBytes.buffer as ArrayBuffer).slice(0);
+      originalBytesRef.current = editedBytes.slice().buffer;
       setPdfDoc(workingDoc);
 
       setStatusMessage(null);

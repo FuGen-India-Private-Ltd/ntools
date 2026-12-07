@@ -6,8 +6,10 @@ import {
   getStoredMemoryValue,
   saveStoredMemoryValue,
   evaluateMathExpression,
+  sanitizeMathExpression,
   calculateFactorial,
 } from '../lib/mathEngine';
+import { lockBodyScroll, unlockBodyScroll } from '../lib/scrollLock';
 import {
   History,
   Delete,
@@ -30,12 +32,22 @@ export function SmartCalculatorTab() {
   const [livePreview, setLivePreview] = useState('');
   const [justCalculated, setJustCalculated] = useState(false);
   const [isScientific, setIsScientific] = useState(false);
+  const [isInv, setIsInv] = useState(false);
   const [isRadians, setIsRadians] = useState(false);
   const [history, setHistory] = useState<CalculationHistoryItem[]>(() => getStoredCalcHistory());
   const [memory, setMemory] = useState<number>(() => getStoredMemoryValue());
   const [copied, setCopied] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isErrorShake, setIsErrorShake] = useState(false);
+
+  useEffect(() => {
+    if (isHistoryOpen) {
+      lockBodyScroll();
+      return () => {
+        unlockBodyScroll();
+      };
+    }
+  }, [isHistoryOpen]);
 
   useEffect(() => {
     saveStoredCalcHistory(history);
@@ -69,19 +81,59 @@ export function SmartCalculatorTab() {
   };
 
   const handleInput = (val: string) => {
-    const isOperator = ['+', '−', '×', '÷', '%', '^'].includes(val);
+    const isBinaryOp = ['+', '−', '×', '÷', '^'].includes(val);
 
     if (justCalculated) {
-      if (isOperator) {
+      if (isBinaryOp || val === '%') {
         setExpression((result !== 'Error' ? result : '0') + val);
+      } else if (val === '.') {
+        setExpression('0.');
+        setResult('0');
       } else {
         setExpression(val);
         setResult('0');
       }
       setJustCalculated(false);
-    } else {
-      setExpression((prev) => prev + val);
+      return;
     }
+
+    // AOSP Rule 1: Smart Decimal Protection
+    if (val === '.') {
+      setExpression((prev) => {
+        if (!prev) return '0.';
+        // If ends with an operator or opening bracket, auto-prefix 0
+        if (/[+−×÷*\/^(,]$/.test(prev)) {
+          return prev + '0.';
+        }
+        // Extract the current number operand being typed
+        const segments = prev.split(/[+−×÷*\/^(),]/);
+        const currentSegment = segments[segments.length - 1];
+        // If current segment already contains a decimal, prevent duplicate
+        if (currentSegment.includes('.')) {
+          return prev;
+        }
+        return prev + '.';
+      });
+      return;
+    }
+
+    // AOSP Rule 2: Consecutive Binary Operator Replacement
+    if (isBinaryOp) {
+      setExpression((prev) => {
+        if (!prev) {
+          if (val === '−' || val === '-') return '-';
+          return '0' + val;
+        }
+        // If previous character is already a binary operator, replace it
+        if (/[+−×÷*\/^]$/.test(prev)) {
+          return prev.slice(0, -1) + val;
+        }
+        return prev + val;
+      });
+      return;
+    }
+
+    setExpression((prev) => prev + val);
   };
 
   const handleClear = () => {
@@ -94,7 +146,7 @@ export function SmartCalculatorTab() {
   const handleBackspace = () => {
     setExpression((prev) => {
       if (!prev) return '';
-      const match = prev.match(/(sin\(|cos\(|tan\(|asin\(|acos\(|atan\(|sqrt\(|cbrt\(|ln\(|log\(|√\()$/);
+      const match = prev.match(/(sin\(|cos\(|tan\(|asin\(|acos\(|atan\(|sinh\(|cosh\(|tanh\(|sqrt\(|cbrt\(|ln\(|log\(|exp\(|mod\(|√\()$/);
       if (match) {
         return prev.slice(0, -match[0].length);
       }
@@ -123,7 +175,9 @@ export function SmartCalculatorTab() {
 
   const handleEquals = () => {
     if (!expression.trim()) return;
-    const evalRes = evaluateMathExpression(expression, isRadians);
+    const sanitized = sanitizeMathExpression(expression);
+    setExpression(sanitized);
+    const evalRes = evaluateMathExpression(sanitized, isRadians);
 
     if (evalRes.result === 'Error') {
       triggerErrorShake();
@@ -134,7 +188,7 @@ export function SmartCalculatorTab() {
 
       const item: CalculationHistoryItem = {
         id: `calc-${Date.now()}`,
-        expression,
+        expression: sanitized,
         result: evalRes.result,
         timestamp: Date.now(),
       };
@@ -377,6 +431,17 @@ export function SmartCalculatorTab() {
           <div className="grid grid-cols-5 gap-1 text-[11px] sm:text-xs font-semibold shrink-0 mb-1">
             <button
               type="button"
+              onClick={() => setIsInv(!isInv)}
+              className={`py-1 rounded-xl font-bold active:scale-90 transition-transform ${
+                isInv
+                  ? 'liquid-glass-accent shadow-sm font-black'
+                  : 'liquid-glass-btn text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              2nd
+            </button>
+            <button
+              type="button"
               onClick={() => setIsRadians(!isRadians)}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
@@ -384,67 +449,60 @@ export function SmartCalculatorTab() {
             </button>
             <button
               type="button"
-              onClick={() => handleInput('sin(')}
+              onClick={() => handleInput(isInv ? 'asin(' : 'sin(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              sin
+              {isInv ? 'sin⁻¹' : 'sin'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('cos(')}
+              onClick={() => handleInput(isInv ? 'acos(' : 'cos(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              cos
+              {isInv ? 'cos⁻¹' : 'cos'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('tan(')}
+              onClick={() => handleInput(isInv ? 'atan(' : 'tan(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              tan
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInput('π')}
-              className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
-            >
-              π
+              {isInv ? 'tan⁻¹' : 'tan'}
             </button>
 
             <button
               type="button"
-              onClick={() => handleInput('ln(')}
+              onClick={() => handleInput(isInv ? 'exp(' : 'ln(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              ln
+              {isInv ? 'eˣ' : 'ln'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('log(')}
+              onClick={() => handleInput(isInv ? '10^(' : 'log(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              log
+              {isInv ? '10ˣ' : 'log'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('√(')}
+              onClick={() => handleInput(isInv ? '^2' : '√(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              √
+              {isInv ? 'x²' : '√'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('^')}
+              onClick={() => handleInput(isInv ? 'cbrt(' : '^')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              xʸ
+              {isInv ? '∛' : 'xʸ'}
             </button>
             <button
               type="button"
-              onClick={() => handleInput('e')}
+              onClick={() => handleInput(isInv ? 'e' : 'π')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
             >
-              e
+              {isInv ? 'e' : 'π'}
             </button>
 
             <button
@@ -463,10 +521,11 @@ export function SmartCalculatorTab() {
             </button>
             <button
               type="button"
-              onClick={() => handleInput('abs(')}
+              onClick={() => handleInput(isInv ? 'abs(' : 'mod(')}
               className="py-1 rounded-xl liquid-glass-btn font-bold active:scale-90 transition-transform"
+              title={isInv ? 'Absolute Value' : 'Modulo Remainder'}
             >
-              |x|
+              {isInv ? '|x|' : 'mod'}
             </button>
             <button
               type="button"
@@ -644,8 +703,22 @@ export function SmartCalculatorTab() {
 
       {/* 5. Tape History Modal */}
       {isHistoryOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex flex-col justify-end p-3 animate-fade-in">
-          <div className="w-full max-w-md mx-auto rounded-3xl liquid-glass liquid-specular border border-white/60 dark:border-white/10 p-5 space-y-4 max-h-[75vh] flex flex-col shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex flex-col justify-end p-3 animate-fade-in overscroll-contain"
+          style={{ overscrollBehavior: 'contain', touchAction: 'pan-y' }}
+          onClick={() => setIsHistoryOpen(false)}
+          onTouchMove={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (!target?.closest('.overflow-y-auto')) {
+              e.preventDefault();
+            }
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ overscrollBehavior: 'contain' }}
+            className="w-full max-w-md mx-auto rounded-3xl liquid-glass liquid-specular border border-white/60 dark:border-white/10 p-5 space-y-4 max-h-[75vh] flex flex-col shadow-2xl overscroll-contain"
+          >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <History className="w-4 h-4 text-slate-900 dark:text-white" />
@@ -671,7 +744,10 @@ export function SmartCalculatorTab() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2">
+            <div
+              onTouchMove={(e) => e.stopPropagation()}
+              className="flex-1 overflow-y-auto space-y-2"
+            >
               {history.length === 0 ? (
                 <div className="text-center py-10 text-xs text-slate-400">
                   No calculations yet
@@ -680,16 +756,53 @@ export function SmartCalculatorTab() {
                 history.map((h) => (
                   <div
                     key={h.id}
-                    onClick={() => {
-                      setExpression(h.result);
-                      setResult(h.result);
-                      setIsHistoryOpen(false);
-                    }}
-                    className="p-3 rounded-2xl bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer transition-colors text-right"
+                    className="p-3.5 rounded-2xl bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors flex items-center justify-between gap-3 group"
                   >
-                    <div className="text-xs font-mono text-slate-400">{h.expression}</div>
-                    <div className="text-base font-bold text-slate-900 dark:text-slate-100">
-                      = {h.result}
+                    <div className="flex items-center gap-1.5 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard.writeText(`${h.expression} = ${h.result}`);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        }}
+                        className="p-1.5 rounded-xl liquid-glass-btn text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                        title="Copy formula & result"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-end flex-1 min-w-0">
+                      {/* Click formula to reload and edit */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpression(h.expression);
+                          setResult('0');
+                          setJustCalculated(false);
+                          setIsHistoryOpen(false);
+                        }}
+                        className="text-xs font-mono text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 transition-colors text-right truncate max-w-full"
+                        title="Click to edit formula"
+                      >
+                        {h.expression}
+                      </button>
+                      {/* Click result to insert result */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpression(h.result);
+                          setResult(h.result);
+                          setJustCalculated(true);
+                          setIsHistoryOpen(false);
+                        }}
+                        className="text-base font-bold text-slate-900 dark:text-slate-100 hover:scale-105 transition-transform text-right truncate max-w-full"
+                        title="Click to use result"
+                      >
+                        = {h.result}
+                      </button>
                     </div>
                   </div>
                 ))

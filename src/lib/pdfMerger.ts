@@ -53,7 +53,7 @@ export function parsePageRange(rangeStr: string | undefined, totalPages: number)
   }
 
   const sorted = Array.from(selectedPages).sort((a, b) => a - b);
-  return sorted.length > 0 ? sorted : Array.from({ length: totalPages }, (_, i) => i);
+  return sorted;
 }
 
 /**
@@ -61,7 +61,10 @@ export function parsePageRange(rangeStr: string | undefined, totalPages: number)
  */
 export async function getPdfPageCount(file: File): Promise<number> {
   const arrayBuffer = await file.arrayBuffer();
-  const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  const pdfDoc = await PDFDocument.load(arrayBuffer, {
+    ignoreEncryption: true,
+    throwOnInvalidObject: false,
+  });
   return pdfDoc.getPageCount();
 }
 
@@ -80,7 +83,10 @@ export async function mergePdfFiles(
 
   for (const item of items) {
     const arrayBuffer = await item.file.arrayBuffer();
-    const sourcePdf = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+    const sourcePdf = await PDFDocument.load(arrayBuffer, {
+      ignoreEncryption: true,
+      throwOnInvalidObject: false,
+    });
     const totalPages = sourcePdf.getPageCount();
 
     const pagesToCopyIndices = parsePageRange(item.pageRange, totalPages);

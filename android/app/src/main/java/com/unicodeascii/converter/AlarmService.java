@@ -32,8 +32,8 @@ public class AlarmService extends Service {
 
     public static final String ACTION_START_ALARM = "com.unicodeascii.converter.ACTION_START_ALARM";
     public static final String ACTION_STOP_ALARM = "com.unicodeascii.converter.ACTION_STOP_ALARM";
-    public static final String ALARM_CHANNEL_ID = "ntools_ringing_alarms_v3";
-    public static final String MISSED_ALARM_CHANNEL_ID = "ntools_missed_alarms_v3";
+    public static final String ALARM_CHANNEL_ID = "ntools_ringing_alarms_v5";
+    public static final String MISSED_ALARM_CHANNEL_ID = "ntools_missed_alarms_v5";
     public static final int NOTIFICATION_ID = 1001;
     public static final int MISSED_NOTIFICATION_ID = 1002;
 
@@ -63,7 +63,7 @@ public class AlarmService extends Service {
         instance = this;
     }
 
-    public static void startAlarm(Context context, String alarmId, String alarmLabel, String alarmTime, String alarmSound) {
+    public static boolean startAlarm(Context context, String alarmId, String alarmLabel, String alarmTime, String alarmSound) {
         Intent serviceIntent = new Intent(context, AlarmService.class);
         serviceIntent.setAction(ACTION_START_ALARM);
         serviceIntent.putExtra("alarmId", alarmId);
@@ -77,8 +77,10 @@ public class AlarmService extends Service {
             } else {
                 context.startService(serviceIntent);
             }
+            return true;
         } catch (Exception e) {
             e.printStackTrace();
+            return false;
         }
     }
 
@@ -170,8 +172,8 @@ public class AlarmService extends Service {
         );
 
         // 4. Prepare Notification Action PendingIntents (Dismiss and Snooze)
-        int dismissReqCode = Math.abs(("ring_dismiss_" + currentAlarmId).hashCode());
-        int snoozeReqCode = Math.abs(("ring_snooze_" + currentAlarmId).hashCode());
+        int dismissReqCode = ("ring_dismiss_" + currentAlarmId).hashCode() & 0x7FFFFFFF;
+        int snoozeReqCode = ("ring_snooze_" + currentAlarmId).hashCode() & 0x7FFFFFFF;
 
         Intent dismissIntent = new Intent(this, AlarmReceiver.class);
         dismissIntent.setAction(AlarmReceiver.ACTION_DISMISS_ALARM);
@@ -210,30 +212,64 @@ public class AlarmService extends Service {
             .addAction(R.drawable.ic_stat_alarm, "Turn Off", dismissPI)
             .addAction(R.drawable.ic_stat_alarm, "Snooze (10m)", snoozePI);
 
-        Notification notification = builder.build();
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                );
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-        } catch (Exception fgEx) {
-            try {
-                startForeground(NOTIFICATION_ID, notification);
-            } catch (Exception ignored) {}
-        }
-
-        // 6. Active MediaSession for Android 14 FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK compliance
+        // 5b. Active MediaSession BEFORE startForeground for Android 14/15 FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK compliance
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             try {
                 if (mediaSession == null) {
                     mediaSession = new android.media.session.MediaSession(this, "NToolsAlarmSession");
                     mediaSession.setActive(true);
                 }
+            } catch (Exception ignored) {}
+        }
+
+        Notification notification = builder.build();
+        notification.flags |= Notification.FLAG_INSISTENT;
+
+        boolean fgStarted = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                );
+                fgStarted = true;
+            } catch (Exception fgEx1) {
+                try {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    );
+                    fgStarted = true;
+                } catch (Exception fgEx2) {
+                    fgEx2.printStackTrace();
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                );
+                fgStarted = true;
+            } catch (Exception fgEx) {
+                try {
+                    startForeground(NOTIFICATION_ID, notification);
+                    fgStarted = true;
+                } catch (Exception ignored) {}
+            }
+        } else {
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+                fgStarted = true;
+            } catch (Exception ignored) {}
+        }
+        if (!fgStarted) {
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIFICATION_ID, notification);
             } catch (Exception ignored) {}
         }
 
@@ -247,9 +283,10 @@ public class AlarmService extends Service {
         // 9. Start Repeating Vibration
         startVibration();
 
-        // Now that Foreground Service audio and wake lock are guaranteed running, safely release receiver bridge
-        AlarmReceiver.stopReceiverPlayback();
-        AlarmReceiver.releaseWakeLock();
+        // Now that Foreground Service audio is confirmed active, safely release receiver bridge
+        if ((mediaPlayer != null && mediaPlayer.isPlaying()) || (fallbackRingtone != null && fallbackRingtone.isPlaying())) {
+            AlarmReceiver.stopReceiverPlayback();
+        }
 
         // 10. Launch Overlay Activity from Foreground Service
         try {
@@ -272,6 +309,7 @@ public class AlarmService extends Service {
             stopAlarmExecution();
             AlarmReceiver.disableOneTimeAlarm(this, savedId);
             BootReceiver.rescheduleAllClockAlarms(this);
+            MainActivity.dispatchJsEvent("alarms-updated");
             showMissedAlarmNotification(this, savedLabel, savedTime);
         };
         autoStopHandler.postDelayed(autoStopRunnable, 10 * 60 * 1000L);
@@ -324,16 +362,28 @@ public class AlarmService extends Service {
             mediaPlayer.setAudioStreamType(AudioManager.STREAM_ALARM);
 
             boolean prepared = false;
-            try {
-                android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.alarm_twin_bell);
-                if (afd != null) {
-                    mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            if (currentAlarmSound != null && (currentAlarmSound.startsWith("content://") || currentAlarmSound.startsWith("file://") || currentAlarmSound.startsWith("/"))) {
+                try {
+                    mediaPlayer.reset();
+                    mediaPlayer.setAudioAttributes(audioAttributes);
+                    mediaPlayer.setAudioStreamType(AudioManager.STREAM_ALARM);
+                    mediaPlayer.setDataSource(this, Uri.parse(currentAlarmSound));
                     mediaPlayer.prepare();
-                    afd.close(); // Close strictly AFTER prepare
                     prepared = true;
+                } catch (Exception ignored) {}
+            }
+            if (!prepared) {
+                try {
+                    android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.alarm_twin_bell);
+                    if (afd != null) {
+                        mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                        mediaPlayer.prepare();
+                        afd.close(); // Close strictly AFTER prepare
+                        prepared = true;
+                    }
+                } catch (Exception ex) {
+                    ex.printStackTrace();
                 }
-            } catch (Exception ex) {
-                ex.printStackTrace();
             }
 
             if (!prepared) {
@@ -483,14 +533,16 @@ public class AlarmService extends Service {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
 
-            // Delete legacy channel if present to clear any stale silenced preferences
+            // Delete legacy channels if present to clear any stale silenced preferences
             try {
                 nm.deleteNotificationChannel("ntools_ringing_alarms");
                 nm.deleteNotificationChannel("ntools_ringing_alarms_v2");
+                nm.deleteNotificationChannel("ntools_ringing_alarms_v3");
+                nm.deleteNotificationChannel("ntools_ringing_alarms_v4");
             } catch (Exception ignored) {}
 
             CharSequence name = "Active Ringing Alarms";
-            String description = "High-priority lockscreen notifications for ringing alarms";
+            String description = "Guaranteed loud lockscreen alerts for active alarms";
             int importance = NotificationManager.IMPORTANCE_HIGH;
 
             NotificationChannel channel = new NotificationChannel(ALARM_CHANNEL_ID, name, importance);
@@ -498,7 +550,9 @@ public class AlarmService extends Service {
             channel.enableVibration(true);
             channel.setVibrationPattern(new long[]{0, 800, 400, 800, 400, 800});
             channel.setBypassDnd(true);
-            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+            channel.enableLights(true);
+            channel.setLightColor(0xFFFF0000);
 
             AudioAttributes audioAttributes = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)

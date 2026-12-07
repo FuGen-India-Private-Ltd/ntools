@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlarmItem,
   getStoredAlarms,
@@ -20,8 +21,11 @@ import {
   CustomAudioTrack,
 } from '../lib/customAudioStorage';
 import { Capacitor } from '@capacitor/core';
+import { lockBodyScroll, unlockBodyScroll } from '../lib/scrollLock';
+import { toLocalISODate } from '../lib/calendarStorage';
 import {
   syncAlarmsToNative,
+  getAlarmsFromNative,
   syncPomodoroToNative,
   checkOverlayPermissionNative,
   requestOverlayPermissionNative,
@@ -66,6 +70,9 @@ import {
   PhoneCall,
   VolumeX,
   ShieldCheck,
+  Coffee,
+  Flame,
+  Headphones,
 } from 'lucide-react';
 
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -89,13 +96,13 @@ const WORLD_CITIES: WorldCity[] = [
   { name: 'UTC', country: 'Universal Time', timeZone: 'UTC' },
 ];
 
-export function ClockSuiteTab() {
-  const [activeSubTab, setActiveSubTab] = useState<'alarm' | 'world' | 'stopwatch' | 'timer' | 'sleep'>(() => {
+export function ClockSuiteTab({ isActive = true }: { isActive?: boolean }) {
+  const [activeSubTab, setActiveSubTab] = useState<'alarm' | 'world' | 'stopwatch' | 'timer'>(() => {
     try {
       const hash = window.location.hash.replace(/^#\/?/, '');
       const params = new URLSearchParams(hash.split('?')[1] || '');
       const subtab = params.get('subtab') as any;
-      const valid = ['alarm', 'world', 'stopwatch', 'timer', 'sleep'];
+      const valid = ['alarm', 'world', 'stopwatch', 'timer'];
       if (subtab && valid.includes(subtab)) return subtab;
     } catch {}
     return 'alarm';
@@ -106,13 +113,14 @@ export function ClockSuiteTab() {
   const [overlayGranted, setOverlayGranted] = useState<boolean>(true);
   const [exactAlarmGranted, setExactAlarmGranted] = useState<boolean>(true);
   const [batteryExempt, setBatteryExempt] = useState<boolean>(true);
+  const [deviceManufacturer, setDeviceManufacturer] = useState<string>('');
   const [notificationGranted, setNotificationGranted] = useState<boolean>(true);
   const [testingPopup, setTestingPopup] = useState(false);
 
   useEffect(() => {
     const handleSubtab = (e: any) => {
       const subtab = e.detail?.subtab;
-      const valid = ['alarm', 'world', 'stopwatch', 'timer', 'sleep'];
+      const valid = ['alarm', 'world', 'stopwatch', 'timer'];
       if (subtab && valid.includes(subtab)) {
         setActiveSubTab(subtab);
       }
@@ -130,6 +138,12 @@ export function ClockSuiteTab() {
     setExactAlarmGranted(exact);
     setBatteryExempt(exempt);
     setNotificationGranted(notif);
+    try {
+      const startup = await checkAllStartupPermissionsNative();
+      if (startup.manufacturer && startup.manufacturer !== 'Unknown' && startup.manufacturer !== 'Browser') {
+        setDeviceManufacturer(startup.manufacturer);
+      }
+    } catch (_) {}
   };
 
   useEffect(() => {
@@ -190,7 +204,41 @@ export function ClockSuiteTab() {
   const [isUploadingMusic, setIsUploadingMusic] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Prevent background page from scrolling when Add/Edit Alarm modal is open
   useEffect(() => {
+    if (isAddAlarmOpen) {
+      lockBodyScroll();
+      return () => {
+        unlockBodyScroll();
+      };
+    }
+  }, [isAddAlarmOpen]);
+
+  // Keep alarms synchronized if native AlarmReceiver or widget modifies them
+  useEffect(() => {
+    const handleAlarmsUpdated = async () => {
+      try {
+        const nativeAlarms = await getAlarmsFromNative();
+        if (nativeAlarms && nativeAlarms.length > 0) {
+          setAlarms(nativeAlarms);
+          saveStoredAlarms(nativeAlarms);
+        } else {
+          setAlarms(getStoredAlarms());
+        }
+      } catch (_) {
+        setAlarms(getStoredAlarms());
+      }
+    };
+    window.addEventListener('alarms-updated', handleAlarmsUpdated);
+    return () => window.removeEventListener('alarms-updated', handleAlarmsUpdated);
+  }, []);
+
+  const isFirstMountRef = useRef(true);
+  useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
     saveStoredAlarms(alarms);
     syncAlarmsToNative(alarms);
   }, [alarms]);
@@ -225,18 +273,23 @@ export function ClockSuiteTab() {
       const perms = await checkAllStartupPermissionsNative();
       if (!perms.exactAlarm) {
         await requestExactAlarmPermissionNative();
+        return;
       }
       if (!perms.notifications) {
         await requestNotificationPermissionNative();
-      }
-      if (!perms.overlay) {
-        await requestOverlayPermissionNative();
+        return;
       }
       if (!perms.batteryExempt) {
         await requestBatteryOptimizationExemptionNative();
+        return;
+      }
+      if (!perms.overlay) {
+        await requestOverlayPermissionNative();
+        return;
       }
       if (perms.fullScreenIntent === false) {
         await requestFullScreenIntentPermissionNative();
+        return;
       }
     } catch (e) {
       console.debug('Alarm permissions check notice:', e);
@@ -248,6 +301,16 @@ export function ClockSuiteTab() {
     const alarm = alarms.find((a) => a.id === id);
     if (alarm && !alarm.isEnabled) {
       ensureAlarmPermissions();
+      if (!batteryExempt) {
+        window.dispatchEvent(new CustomEvent('app-toast', {
+          detail: {
+            id: `autostart-tip-${Date.now()}`,
+            type: 'info',
+            title: '⚠️ Ensure Alarm Rings Overnight',
+            description: deviceManufacturer ? `Remember to enable Autostart in your ${deviceManufacturer} settings.` : 'Enable Autostart to ensure alarms ring overnight.',
+          }
+        }));
+      }
     }
     const updated = alarms.map((a) => (a.id === id ? { ...a, isEnabled: !a.isEnabled } : a));
     setAlarms(updated);
@@ -271,11 +334,11 @@ export function ClockSuiteTab() {
     setPlayingAlarmSoundId(null);
     setEditingAlarmId(null);
 
-    // Automatically initialize with current present time
-    const now = new Date();
-    const currentHours = String(now.getHours()).padStart(2, '0');
-    const currentMinutes = String(now.getMinutes()).padStart(2, '0');
-    setAlarmTime(`${currentHours}:${currentMinutes}`);
+    // Automatically initialize with a future time (5 minutes ahead) so saving immediately never schedules for tomorrow
+    const in5Min = new Date(Date.now() + 5 * 60 * 1000);
+    const defaultHours = String(in5Min.getHours()).padStart(2, '0');
+    const defaultMinutes = String(in5Min.getMinutes()).padStart(2, '0');
+    setAlarmTime(`${defaultHours}:${defaultMinutes}`);
 
     setAlarmLabel('');
     setAlarmDays([0, 1, 2, 3, 4, 5, 6]);
@@ -343,7 +406,7 @@ export function ClockSuiteTab() {
 
     let updated: AlarmItem[];
     if (editingAlarmId) {
-      // Update existing alarm
+      // Update existing alarm (always re-enable on save)
       updated = alarms.map((a) =>
         a.id === editingAlarmId
           ? {
@@ -351,6 +414,7 @@ export function ClockSuiteTab() {
               time: alarmTime,
               label: alarmLabel.trim() || 'Alarm',
               days: alarmDays,
+              isEnabled: true,
               soundType: alarmSound,
               customTrackName: alarmSound === 'custom_music' ? customTrackName : undefined,
               customDataUrl: alarmSound === 'custom_music' ? customDataUrl : undefined,
@@ -536,6 +600,8 @@ export function ClockSuiteTab() {
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [isTimerActive, setIsTimerActive] = useState(false);
   const timerIntervalRef = useRef<any>(null);
+  const timerTargetEndTimeRef = useRef<number>(0);
+  const focusTargetEndTimeRef = useRef<number>(0);
 
   const startTimer = () => {
     if (Capacitor.isNativePlatform()) {
@@ -552,6 +618,7 @@ export function ClockSuiteTab() {
       setIsTimerActive(true);
       targetSec = totalSec;
     }
+    timerTargetEndTimeRef.current = Date.now() + targetSec * 1000;
     setIsTimerRunning(true);
     scheduleTimerAlarmToNative(targetSec, 'Countdown Timer Finished!', 'countdown_timer');
   };
@@ -564,35 +631,62 @@ export function ClockSuiteTab() {
   const resetTimer = () => {
     setIsTimerRunning(false);
     setIsTimerActive(false);
+    timerTargetEndTimeRef.current = 0;
     cancelTimerAlarmFromNative('countdown_timer');
     const totalSec = timerHours * 3600 + timerMinutes * 60 + timerSeconds;
     setTimerSecondsLeft(totalSec > 0 ? totalSec : 300);
   };
 
+  const handleSelectTimerPreset = (mins: number) => {
+    if (isTimerRunning) return; // Prevent accidental interruption during active countdown
+    if (isTimerActive && timerSecondsLeft > 0) {
+      if (!window.confirm(`A timer is paused with ${displayTimerMins}m ${displayTimerSecs}s remaining. Reset to ${mins} minutes?`)) {
+        return;
+      }
+    }
+    setTimerHours(0);
+    setTimerMinutes(mins);
+    setTimerSeconds(0);
+    setTimerSecondsLeft(mins * 60);
+    timerTargetEndTimeRef.current = 0;
+    setIsTimerActive(false);
+    setIsTimerRunning(false);
+    cancelTimerAlarmFromNative('countdown_timer');
+  };
+
+  const addTimerSeconds = (sec: number) => {
+    setTimerSecondsLeft((prev) => {
+      const next = prev + sec;
+      timerTargetEndTimeRef.current = Date.now() + next * 1000;
+      scheduleTimerAlarmToNative(next, 'Countdown Timer Finished!', 'countdown_timer');
+      return next;
+    });
+  };
+
   useEffect(() => {
     if (isTimerRunning) {
       timerIntervalRef.current = setInterval(() => {
-        setTimerSecondsLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerIntervalRef.current);
-            setIsTimerRunning(false);
-            setIsTimerActive(false);
-            cancelTimerAlarmFromNative('countdown_timer');
-            audioAlerts.playAlarm('digital_siren');
-            window.dispatchEvent(
-              new CustomEvent('app-toast', {
-                detail: {
-                  id: `timer-alert-${Date.now()}`,
-                  type: 'success',
-                  title: '⏰ Timer Finished!',
-                  description: 'Your countdown timer has reached zero.',
-                },
-              })
-            );
-            return 0;
-          }
-          return prev - 1;
-        });
+        const remaining = Math.max(0, Math.round((timerTargetEndTimeRef.current - Date.now()) / 1000));
+        if (remaining <= 0) {
+          clearInterval(timerIntervalRef.current);
+          setIsTimerRunning(false);
+          setIsTimerActive(false);
+          setTimerSecondsLeft(0);
+          cancelTimerAlarmFromNative('countdown_timer');
+          audioAlerts.playAlarm('digital_siren');
+          window.dispatchEvent(
+            new CustomEvent('app-toast', {
+              detail: {
+                id: `timer-alert-${Date.now()}`,
+                type: 'success',
+                title: '⏰ Timer Finished!',
+                description: 'Your countdown timer has reached zero.',
+              },
+            })
+          );
+        } else {
+          setTimerSecondsLeft(remaining);
+        }
       }, 1000);
     } else {
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
@@ -607,9 +701,13 @@ export function ClockSuiteTab() {
   const displayTimerSecs = timerSecondsLeft % 60;
 
   // --------------------------------------------------------------------------
-  // 4b. FOCUS SESSION & ZEN MODE STATE (Integrated into Timer Tab)
+  // 4b. FOCUS SESSION & PRODUCTIVITY HUB (Deep Work, Breaks & Audio Ambience)
   // --------------------------------------------------------------------------
   const [timerMode, setTimerMode] = useState<'timer' | 'focus'>('timer');
+  const [focusCycleType, setFocusCycleType] = useState<'work' | 'short_break' | 'long_break'>('work');
+  const [focusTaskGoal, setFocusTaskGoal] = useState<string>(() => {
+    return localStorage.getItem('focus_task_goal') || 'Deep Work';
+  });
   const [focusDurationMins, setFocusDurationMins] = useState<number>(() => {
     const saved = localStorage.getItem('focus_session_duration_mins');
     return saved ? parseInt(saved, 10) : 25;
@@ -621,6 +719,24 @@ export function ClockSuiteTab() {
   });
   const [isFocusRunning, setIsFocusRunning] = useState<boolean>(false);
   const [isFocusZenOpen, setIsFocusZenOpen] = useState<boolean>(false);
+  const [ambientSound, setAmbientSound] = useState<'none' | 'rain' | 'whitenoise' | 'binaural'>(() => {
+    return (localStorage.getItem('focus_ambient_sound') as any) || 'none';
+  });
+
+  const [focusStats, setFocusStats] = useState<{ date: string; sessions: number; totalMinutes: number }>(() => {
+    try {
+      const todayStr = toLocalISODate();
+      const raw = localStorage.getItem('focus_stats_today');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.date === todayStr) return parsed;
+      }
+      return { date: todayStr, sessions: 0, totalMinutes: 0 };
+    } catch {
+      return { date: toLocalISODate(), sessions: 0, totalMinutes: 0 };
+    }
+  });
+
   const [vipCallers, setVipCallers] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('focus_vip_callers');
@@ -630,6 +746,24 @@ export function ClockSuiteTab() {
     }
   });
   const [newCallerInput, setNewCallerInput] = useState<string>('');
+
+  // Intercept back gesture / hardware button to dismiss open Zen screen or alarm edit modal
+  useEffect(() => {
+    const handleSubViewBack = (e: any) => {
+      if (!isActive) return;
+      if (e.detail?.activeModule && e.detail.activeModule !== 'clock') return;
+      if (isFocusZenOpen) {
+        e.preventDefault();
+        setIsFocusZenOpen(false);
+      } else if (isAddAlarmOpen) {
+        e.preventDefault();
+        setIsAddAlarmOpen(false);
+        setEditingAlarmId(null);
+      }
+    };
+    window.addEventListener('app-subview-back', handleSubViewBack);
+    return () => window.removeEventListener('app-subview-back', handleSubViewBack);
+  }, [isFocusZenOpen, isAddAlarmOpen]);
 
   // Handle deep link into Timer / Focus mode (#clock?subtab=timer&mode=focus)
   useEffect(() => {
@@ -657,46 +791,129 @@ export function ClockSuiteTab() {
   }, [focusDurationMins]);
 
   useEffect(() => {
+    localStorage.setItem('focus_task_goal', focusTaskGoal);
+  }, [focusTaskGoal]);
+
+  useEffect(() => {
     let interval: any;
     if (isFocusRunning) {
       interval = setInterval(() => {
-        setFocusSecondsLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            setIsFocusRunning(false);
-            cancelTimerAlarmFromNative('focus_session');
-            syncPomodoroToNative({ secondsLeft: 0, isRunning: false, mode: 'work' });
+        const remaining = Math.max(0, Math.round((focusTargetEndTimeRef.current - Date.now()) / 1000));
+        if (remaining <= 0) {
+          clearInterval(interval);
+          setIsFocusRunning(false);
+          audioAlerts.stopAmbientFocus();
+          cancelTimerAlarmFromNative('focus_session');
+          syncPomodoroToNative({ secondsLeft: 0, isRunning: false, mode: focusCycleType === 'work' ? 'work' : 'break' });
+          if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+
+          if (focusCycleType === 'work') {
             audioAlerts.playPomodoroComplete();
-            if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+            const todayStr = toLocalISODate();
+            setFocusStats((prevStats) => {
+              const updated = {
+                date: todayStr,
+                sessions: (prevStats.date === todayStr ? prevStats.sessions : 0) + 1,
+                totalMinutes: (prevStats.date === todayStr ? prevStats.totalMinutes : 0) + focusDurationMins,
+              };
+              try {
+                localStorage.setItem('focus_stats_today', JSON.stringify(updated));
+              } catch (_) {}
+              return updated;
+            });
+
             window.dispatchEvent(
               new CustomEvent('app-toast', {
                 detail: {
                   id: `focus-complete-${Date.now()}`,
                   type: 'success',
                   title: '🎉 Focus Session Finished!',
-                  description: 'Great job completing your session! Notifications are restored.',
+                  description: `Great job on "${focusTaskGoal}"! Time for a refreshing 5-min break.`,
                 },
               })
             );
-            return 0;
+            setFocusCycleType('short_break');
+            setFocusDurationMins(5);
+            setFocusSecondsLeft(5 * 60);
+          } else {
+            audioAlerts.playBreakBell();
+            window.dispatchEvent(
+              new CustomEvent('app-toast', {
+                detail: {
+                  id: `break-complete-${Date.now()}`,
+                  type: 'info',
+                  title: '☕ Break Complete!',
+                  description: 'Ready to dive into your next focused session?',
+                },
+              })
+            );
+            setFocusCycleType('work');
+            setFocusDurationMins(25);
+            setFocusSecondsLeft(25 * 60);
           }
-          const next = prev - 1;
-          if (next % 15 === 0) {
-            syncPomodoroToNative({ secondsLeft: next, isRunning: true, mode: 'work' });
+        } else {
+          setFocusSecondsLeft(remaining);
+          if (remaining % 15 === 0) {
+            syncPomodoroToNative({ secondsLeft: remaining, isRunning: true, mode: focusCycleType === 'work' ? 'work' : 'break' });
           }
-          return next;
-        });
+        }
       }, 1000);
     }
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isFocusRunning]);
+  }, [isFocusRunning, focusCycleType, focusDurationMins, focusTaskGoal]);
+
+  // Wall-clock recovery: instantly snaps timers to accurate seconds on device unlock or tab focus
+  useEffect(() => {
+    const syncTimersOnWake = () => {
+      if (isTimerRunning && timerTargetEndTimeRef.current > 0) {
+        const remaining = Math.max(0, Math.round((timerTargetEndTimeRef.current - Date.now()) / 1000));
+        setTimerSecondsLeft(remaining);
+      }
+      if (isFocusRunning && focusTargetEndTimeRef.current > 0) {
+        const remaining = Math.max(0, Math.round((focusTargetEndTimeRef.current - Date.now()) / 1000));
+        setFocusSecondsLeft(remaining);
+      }
+    };
+    window.addEventListener('focus', syncTimersOnWake);
+    document.addEventListener('visibilitychange', syncTimersOnWake);
+    return () => {
+      window.removeEventListener('focus', syncTimersOnWake);
+      document.removeEventListener('visibilitychange', syncTimersOnWake);
+    };
+  }, [isTimerRunning, isFocusRunning]);
+
+  const handleSelectCycle = (cycle: 'work' | 'short_break' | 'long_break') => {
+    if (isFocusRunning) {
+      if (!window.confirm('A focus timer is actively running. Switch mode?')) return;
+      audioAlerts.stopAmbientFocus();
+      setIsFocusRunning(false);
+      cancelTimerAlarmFromNative('focus_session');
+    }
+    setFocusCycleType(cycle);
+    const defaultMins = cycle === 'work' ? 25 : cycle === 'short_break' ? 5 : 15;
+    setFocusDurationMins(defaultMins);
+    setFocusSecondsLeft(defaultMins * 60);
+  };
 
   const handleSelectFocusMins = (mins: number) => {
+    if (isFocusRunning) return;
     setFocusDurationMins(mins);
-    if (!isFocusRunning) {
-      setFocusSecondsLeft(mins * 60);
+    setFocusSecondsLeft(mins * 60);
+  };
+
+  const handleToggleAmbient = (sound: 'none' | 'rain' | 'whitenoise' | 'binaural') => {
+    setAmbientSound(sound);
+    try {
+      localStorage.setItem('focus_ambient_sound', sound);
+    } catch (_) {}
+    if (isFocusRunning) {
+      if (sound === 'none') {
+        audioAlerts.stopAmbientFocus();
+      } else {
+        audioAlerts.playAmbientFocus(sound);
+      }
     }
   };
 
@@ -712,17 +929,23 @@ export function ClockSuiteTab() {
       secs = focusDurationMins * 60;
       setFocusSecondsLeft(secs);
     }
+    focusTargetEndTimeRef.current = Date.now() + secs * 1000;
     setIsFocusRunning(true);
     setIsFocusZenOpen(true);
-    scheduleTimerAlarmToNative(secs, 'Focus Session Completed!', 'focus_session');
-    syncPomodoroToNative({ secondsLeft: secs, isRunning: true, mode: 'work' });
+    if (ambientSound !== 'none') {
+      audioAlerts.playAmbientFocus(ambientSound);
+    }
+    scheduleTimerAlarmToNative(secs, focusCycleType === 'work' ? `Focus Session Finished: ${focusTaskGoal}` : 'Break Finished!', 'focus_session');
+    syncPomodoroToNative({ secondsLeft: secs, isRunning: true, mode: focusCycleType === 'work' ? 'work' : 'break' });
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
           id: `focus-start-${Date.now()}`,
           type: 'success',
-          title: '🎯 Focus Session Active',
-          description: `Notifications silenced. Only ${vipCallers.length} VIP callers allowed.`,
+          title: focusCycleType === 'work' ? `🎯 Focusing: ${focusTaskGoal}` : '☕ Break Active',
+          description: focusCycleType === 'work'
+            ? `Notifications silenced. Allowed ${vipCallers.length} VIP callers.`
+            : 'Relax your eyes, stretch, and take a breather!',
         },
       })
     );
@@ -730,22 +953,29 @@ export function ClockSuiteTab() {
 
   const pauseFocusSession = () => {
     setIsFocusRunning(false);
+    audioAlerts.stopAmbientFocus();
     cancelTimerAlarmFromNative('focus_session');
-    syncPomodoroToNative({ secondsLeft: focusSecondsLeft, isRunning: false, mode: 'work' });
+    syncPomodoroToNative({ secondsLeft: focusSecondsLeft, isRunning: false, mode: focusCycleType === 'work' ? 'work' : 'break' });
   };
 
   const resumeFocusSession = () => {
+    focusTargetEndTimeRef.current = Date.now() + focusSecondsLeft * 1000;
     setIsFocusRunning(true);
-    scheduleTimerAlarmToNative(focusSecondsLeft, 'Focus Session Completed!', 'focus_session');
-    syncPomodoroToNative({ secondsLeft: focusSecondsLeft, isRunning: true, mode: 'work' });
+    if (ambientSound !== 'none') {
+      audioAlerts.playAmbientFocus(ambientSound);
+    }
+    scheduleTimerAlarmToNative(focusSecondsLeft, focusCycleType === 'work' ? `Focus Session Finished: ${focusTaskGoal}` : 'Break Finished!', 'focus_session');
+    syncPomodoroToNative({ secondsLeft: focusSecondsLeft, isRunning: true, mode: focusCycleType === 'work' ? 'work' : 'break' });
   };
 
   const stopFocusSession = () => {
     setIsFocusRunning(false);
     setIsFocusZenOpen(false);
+    focusTargetEndTimeRef.current = 0;
+    audioAlerts.stopAmbientFocus();
     cancelTimerAlarmFromNative('focus_session');
     setFocusSecondsLeft(focusDurationMins * 60);
-    syncPomodoroToNative({ secondsLeft: focusDurationMins * 60, isRunning: false, mode: 'work' });
+    syncPomodoroToNative({ secondsLeft: focusDurationMins * 60, isRunning: false, mode: focusCycleType === 'work' ? 'work' : 'break' });
   };
 
   const handleAddVipCaller = (e: React.FormEvent) => {
@@ -770,28 +1000,8 @@ export function ClockSuiteTab() {
       ? `${formatTimeDigits(focusHours)}:${formatTimeDigits(focusMins)}:${formatTimeDigits(focusSecs)}`
       : `${formatTimeDigits(focusMins)}:${formatTimeDigits(focusSecs)}`;
 
-  // --------------------------------------------------------------------------
-  // 5. SLEEP CALCULATOR STATE
-  // --------------------------------------------------------------------------
-  const [wakeUpTime, setWakeUpTime] = useState('06:30');
-  const calculateSleepCycles = (wakeTimeStr: string) => {
-    const [h, m] = wakeTimeStr.split(':').map(Number);
-    const wakeDate = new Date();
-    wakeDate.setHours(h, m, 0, 0);
-
-    const cycles = [6, 5, 4, 3]; // 9h, 7.5h, 6h, 4.5h
-    return cycles.map((c) => {
-      const sleepDate = new Date(wakeDate.getTime() - (c * 90 + 15) * 60000);
-      return {
-        cycles: c,
-        hours: (c * 1.5).toFixed(1),
-        bedtimeStr: sleepDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
-        isOptimal: c === 5,
-      };
-    });
-  };
-
-  const sleepOptions = calculateSleepCycles(wakeUpTime);
+  const totalFocusSecs = Math.max(1, (focusDurationMins || 25) * 60);
+  const focusProgressPercent = Math.min(100, Math.max(0, Math.round(((totalFocusSecs - focusSecondsLeft) / totalFocusSecs) * 100)));
 
   const requestAllAlarmPermissions = async () => {
     if ('Notification' in window) {
@@ -812,70 +1022,57 @@ export function ClockSuiteTab() {
     <div className="space-y-4 pb-24 max-w-2xl mx-auto select-none">
 
       {/* Sub-Tab Navigation Header */}
-      <div className="grid grid-cols-5 gap-1 p-1.5 rounded-3xl liquid-glass-dock liquid-specular shadow-sm">
+      <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-3xl liquid-glass-dock liquid-specular shadow-sm">
         <button
           type="button"
           onClick={() => setActiveSubTab('alarm')}
-          className={`py-2 px-1 rounded-2xl text-[11px] font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-2 rounded-2xl text-xs font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1.5 cursor-pointer ${
             activeSubTab === 'alarm'
               ? 'liquid-glass-accent shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/30 dark:hover:bg-slate-800/40'
           }`}
         >
-          <AlarmClock className="w-3.5 h-3.5 shrink-0" />
+          <AlarmClock className="w-4 h-4 shrink-0" />
           <span>Alarm</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('world')}
-          className={`py-2 px-1 rounded-2xl text-[11px] font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-2 rounded-2xl text-xs font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1.5 cursor-pointer ${
             activeSubTab === 'world'
               ? 'liquid-glass-accent shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/30 dark:hover:bg-slate-800/40'
           }`}
         >
-          <Globe className="w-3.5 h-3.5 shrink-0" />
+          <Globe className="w-4 h-4 shrink-0" />
           <span>World</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('stopwatch')}
-          className={`py-2 px-1 rounded-2xl text-[11px] font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-2 rounded-2xl text-xs font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1.5 cursor-pointer ${
             activeSubTab === 'stopwatch'
               ? 'liquid-glass-accent shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/30 dark:hover:bg-slate-800/40'
           }`}
         >
-          <ClockIcon className="w-3.5 h-3.5 shrink-0" />
+          <ClockIcon className="w-4 h-4 shrink-0" />
           <span>Stopwatch</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('timer')}
-          className={`py-2 px-1 rounded-2xl text-[11px] font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-2 rounded-2xl text-xs font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1.5 cursor-pointer ${
             activeSubTab === 'timer'
               ? 'liquid-glass-accent shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/30 dark:hover:bg-slate-800/40'
           }`}
         >
-          <Timer className="w-3.5 h-3.5 shrink-0" />
+          <Timer className="w-4 h-4 shrink-0" />
           <span>Timer</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('sleep')}
-          className={`py-2 px-1 rounded-2xl text-[11px] font-bold transition-all duration-100 flex flex-col sm:flex-row items-center justify-center gap-1 cursor-pointer ${
-            activeSubTab === 'sleep'
-              ? 'liquid-glass-accent shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/30 dark:hover:bg-slate-800/40'
-          }`}
-        >
-          <Moon className="w-3.5 h-3.5 shrink-0" />
-          <span>Sleep</span>
         </button>
       </div>
 
@@ -925,8 +1122,8 @@ export function ClockSuiteTab() {
             </div>
           ) : null}
 
-          {/* Overnight Reliability & Battery Optimization Banner (Only shown if unexempted) */}
-          {!batteryExempt && (
+          {/* Overnight Reliability & Battery Optimization Banner (Shown if unexempted or exact alarms missing) */}
+          {Capacitor.isNativePlatform() && (!batteryExempt || !exactAlarmGranted) && (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
               <div className="flex items-start gap-2.5">
                 <div className="p-1.5 rounded-xl bg-amber-500/20 text-amber-500 shrink-0 mt-0.5">
@@ -934,52 +1131,71 @@ export function ClockSuiteTab() {
                 </div>
                 <div>
                   <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                    Ensure Alarms Ring Overnight
+                    Ensure Alarms Ring Overnight When Screen is Off
                   </h4>
                   <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 leading-tight mt-0.5">
-                    Allow unrestricted battery &amp; exact alarms so your phone's deep sleep mode doesn't silence morning alarms.
+                    {!exactAlarmGranted
+                      ? "Exact Alarms permission is required so Android wakes up your phone at the exact scheduled minute."
+                      : "Allow Unrestricted battery and enable Autostart so deep sleep mode doesn't silence alarms while you sleep."}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 self-end sm:self-auto shrink-0 flex-wrap">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await openAutoStartSettingsNative();
-                    window.dispatchEvent(new CustomEvent('app-toast', {
-                      detail: {
-                        id: `autostart-${Date.now()}`,
-                        type: 'info',
-                        title: '🚀 Background Autostart Settings',
-                        description: 'Enable Autostart & background activity to guarantee alarms fire after hours of inactivity.',
-                      }
-                    }));
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-900 dark:text-amber-200 text-[11px] font-bold transition active:scale-95 cursor-pointer"
-                >
-                  Autostart
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await requestBatteryOptimizationExemptionNative();
-                    await requestExactAlarmPermissionNative();
-                    setTimeout(refreshPermissions, 400);
-                    setTimeout(refreshPermissions, 1200);
-                    setTimeout(refreshPermissions, 2500);
-                    window.dispatchEvent(new CustomEvent('app-toast', {
-                      detail: {
-                        id: `opt-${Date.now()}`,
-                        type: 'success',
-                        title: '⚡ Battery Optimization Settings Opened',
-                        description: 'Select "Unrestricted" or "Don\'t optimize" for nTools.',
-                      }
-                    }));
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition active:scale-95 shadow-sm cursor-pointer"
-                >
-                  Allow Unrestricted
-                </button>
+                {!exactAlarmGranted && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await requestExactAlarmPermissionNative();
+                      setTimeout(refreshPermissions, 500);
+                      setTimeout(refreshPermissions, 1500);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition active:scale-95 cursor-pointer shadow-sm"
+                  >
+                    Allow Exact Alarms
+                  </button>
+                )}
+                {!batteryExempt && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await openAutoStartSettingsNative();
+                        window.dispatchEvent(new CustomEvent('app-toast', {
+                          detail: {
+                            id: `autostart-${Date.now()}`,
+                            type: 'info',
+                            title: '🚀 Background Autostart Settings',
+                            description: 'Enable Autostart & background activity to guarantee alarms fire after hours of inactivity.',
+                          }
+                        }));
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition active:scale-95 cursor-pointer shadow-sm"
+                    >
+                      {deviceManufacturer ? `Open ${deviceManufacturer} Autostart` : 'Open Autostart Screen'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await requestBatteryOptimizationExemptionNative();
+                        await requestExactAlarmPermissionNative();
+                        setTimeout(refreshPermissions, 400);
+                        setTimeout(refreshPermissions, 1200);
+                        setTimeout(refreshPermissions, 2500);
+                        window.dispatchEvent(new CustomEvent('app-toast', {
+                          detail: {
+                            id: `opt-${Date.now()}`,
+                            type: 'success',
+                            title: '⚡ Battery Optimization Settings Opened',
+                            description: 'Select "Unrestricted" or "Don\'t optimize" for nTools.',
+                          }
+                        }));
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition active:scale-95 shadow-sm cursor-pointer"
+                    >
+                      Allow Unrestricted
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -1036,14 +1252,41 @@ export function ClockSuiteTab() {
                 {alarms.filter((a) => a.isEnabled).length} active of {alarms.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={openAddAlarm}
-              className="px-4 py-2 rounded-2xl liquid-glass-accent text-xs font-black flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Add Alarm</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {Capacitor.isNativePlatform() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await openAutoStartSettingsNative();
+                    window.dispatchEvent(
+                      new CustomEvent('app-toast', {
+                        detail: {
+                          id: `autostart-guide-${Date.now()}`,
+                          type: 'info',
+                          title: '⚡ Background & Autostart Settings',
+                          description: deviceManufacturer
+                            ? `Ensure Autostart is allowed in ${deviceManufacturer} settings for alarms to wake your phone overnight.`
+                            : 'Ensure Autostart is allowed for alarms to wake your phone overnight.',
+                        },
+                      })
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/25 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                  title="Configure background autostart & battery settings"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Autostart</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openAddAlarm}
+                className="px-4 py-2 rounded-2xl liquid-glass-accent text-xs font-black flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[3]" />
+                <span>Add Alarm</span>
+              </button>
+            </div>
           </div>
 
           {/* Alarm Items List */}
@@ -1274,12 +1517,28 @@ export function ClockSuiteTab() {
             className="hidden"
           />
 
-          {/* Add / Edit Alarm Full Customization Modal — Centered, Sleek & Compact */}
-          {isAddAlarmOpen && (
-            <div className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-3.5 sm:p-4 animate-fade-in">
+          {/* Add / Edit Alarm Full Customization Modal — Centered, Sleek & Compact with True Viewport Portal */}
+          {isAddAlarmOpen && typeof document !== 'undefined' && createPortal(
+            <div
+              className="fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-3.5 sm:p-4 overflow-hidden animate-fade-in touch-none"
+              onClick={() => {
+                audioAlerts.stopCurrentAlarm();
+                setPlayingAlarmSoundId(null);
+                setIsAddAlarmOpen(false);
+              }}
+              onTouchMove={(e) => {
+                const target = e.target as HTMLElement | null;
+                const scrollable = target?.closest('.overflow-y-auto');
+                if (!scrollable) {
+                  e.preventDefault();
+                }
+              }}
+            >
               <form
                 onSubmit={handleSaveAlarm}
-                className="w-full max-w-sm liquid-glass liquid-specular rounded-3xl max-h-[88vh] flex flex-col shadow-2xl border border-white/60 dark:border-white/10 overflow-hidden relative z-[100]"
+                onClick={(e) => e.stopPropagation()}
+                style={{ overscrollBehavior: 'contain', touchAction: 'pan-y' }}
+                className="w-full max-w-sm liquid-glass liquid-specular rounded-3xl max-h-[85vh] sm:max-h-[88vh] flex flex-col shadow-2xl border border-white/60 dark:border-white/10 overflow-hidden relative m-auto my-auto animate-scale-up overscroll-contain"
               >
                 {/* Header */}
                 <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between shrink-0">
@@ -1301,7 +1560,11 @@ export function ClockSuiteTab() {
                 </div>
 
                 {/* Compact Modal Body */}
-                <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4 space-y-3.5">
+                <div
+                  onTouchMove={(e) => e.stopPropagation()}
+                  className="flex-1 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4 space-y-3.5 overscroll-contain"
+                  style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}
+                >
                   {/* Time Picker */}
                   <div className="text-center">
                     <input
@@ -1322,7 +1585,7 @@ export function ClockSuiteTab() {
                       onChange={(e) => setAlarmLabel(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl liquid-glass-input text-xs font-bold text-slate-900 dark:text-slate-100 outline-none border border-black/10 dark:border-white/10 placeholder:text-slate-400"
                     />
-                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1.5">
+                    <div className="flex flex-wrap items-center gap-1 pt-1.5">
                       {['☀️ Wake Up', '📚 Study', '💊 Medicine', '🏃 Workout', '💧 Water', '🌙 Bedtime'].map((chip) => (
                         <button
                           key={chip}
@@ -1516,7 +1779,8 @@ export function ClockSuiteTab() {
                   </button>
                 </div>
               </form>
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       )}
@@ -1601,25 +1865,71 @@ export function ClockSuiteTab() {
             </button>
           </div>
 
-          {/* Lap List */}
-          {laps.length > 0 && (
-            <div className="max-h-60 overflow-y-auto space-y-1.5 text-left pt-2">
-              {laps.map((lap) => {
-                const lapFormatted = formatStopwatchTime(lap.lapDurationMs);
-                return (
-                  <div
-                    key={lap.lapNumber}
-                    className="flex items-center justify-between p-3 rounded-2xl liquid-glass-card text-xs font-mono"
-                  >
-                    <span className="font-bold text-slate-500">Lap {lap.lapNumber}</span>
-                    <span className="font-black text-slate-900 dark:text-slate-100">
-                      +{lapFormatted.minutes}:{lapFormatted.seconds}.{lapFormatted.millis}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          {/* Lap List with Gold-Standard AOSP / iOS Fastest & Slowest Highlighting */}
+          {laps.length > 0 && (() => {
+            const hasMultiple = laps.length >= 2;
+            let minDur = Infinity;
+            let maxDur = -Infinity;
+            if (hasMultiple) {
+              for (const l of laps) {
+                if (l.lapDurationMs < minDur) minDur = l.lapDurationMs;
+                if (l.lapDurationMs > maxDur) maxDur = l.lapDurationMs;
+              }
+            }
+            return (
+              <div className="max-h-60 overflow-y-auto space-y-1.5 text-left pt-2">
+                {laps.map((lap) => {
+                  const lapFormatted = formatStopwatchTime(lap.lapDurationMs);
+                  const totalFormatted = formatStopwatchTime(lap.totalTimeMs);
+                  const isFastest = hasMultiple && lap.lapDurationMs === minDur;
+                  const isSlowest = hasMultiple && lap.lapDurationMs === maxDur && minDur !== maxDur;
+
+                  return (
+                    <div
+                      key={lap.lapNumber}
+                      className={`flex items-center justify-between p-3 rounded-2xl liquid-glass-card text-xs font-mono transition-all ${
+                        isFastest
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : isSlowest
+                          ? 'border-rose-500/40 bg-rose-500/10'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-500">Lap {lap.lapNumber}</span>
+                        {isFastest && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-black uppercase tracking-wider">
+                            Fastest
+                          </span>
+                        )}
+                        {isSlowest && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[9px] font-black uppercase tracking-wider">
+                            Slowest
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-[11px] text-slate-400">
+                          {totalFormatted.minutes}:{totalFormatted.seconds}.{totalFormatted.millis}
+                        </span>
+                        <span
+                          className={`font-black ${
+                            isFastest
+                              ? 'text-emerald-500'
+                              : isSlowest
+                              ? 'text-rose-500'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          +{lapFormatted.minutes}:{lapFormatted.seconds}.{lapFormatted.millis}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1686,25 +1996,47 @@ export function ClockSuiteTab() {
                 </div>
               </div>
 
-              {/* Quick Presets */}
-              <div className="flex justify-center gap-2">
-                {[1, 3, 5, 10, 15, 25].map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    onClick={() => {
-                      setTimerHours(0);
-                      setTimerMinutes(mins);
-                      setTimerSeconds(0);
-                      setTimerSecondsLeft(mins * 60);
-                      setIsTimerActive(false);
-                      setIsTimerRunning(false);
-                    }}
-                    className="px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
-                  >
-                    {mins}m
-                  </button>
-                ))}
+              {/* Quick Presets with Active Countdown Lock & Quick Add */}
+              <div className="space-y-2">
+                <div className="flex justify-center gap-2 flex-wrap">
+                  {[1, 3, 5, 10, 15, 25].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      disabled={isTimerRunning}
+                      onClick={() => handleSelectTimerPreset(mins)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                        isTimerRunning
+                          ? 'opacity-35 cursor-not-allowed liquid-glass-btn text-slate-400'
+                          : timerMinutes === mins && !isTimerActive
+                          ? 'liquid-glass-accent shadow-sm'
+                          : 'liquid-glass-btn text-slate-700 dark:text-slate-300 cursor-pointer active:scale-95'
+                      }`}
+                      title={isTimerRunning ? 'Timer is currently running - presets locked' : `Set timer to ${mins} minutes`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+
+                {isTimerRunning && (
+                  <div className="flex justify-center gap-2 pt-1 animate-fade-in">
+                    <button
+                      type="button"
+                      onClick={() => addTimerSeconds(60)}
+                      className="px-3 py-1 rounded-xl liquid-glass-btn text-xs font-bold text-slate-800 dark:text-slate-200 active:scale-95 transition cursor-pointer"
+                    >
+                      +1 min
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addTimerSeconds(300)}
+                      className="px-3 py-1 rounded-xl liquid-glass-btn text-xs font-bold text-slate-800 dark:text-slate-200 active:scale-95 transition cursor-pointer"
+                    >
+                      +5 min
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-center gap-3">
@@ -1732,6 +2064,7 @@ export function ClockSuiteTab() {
                   type="button"
                   onClick={resetTimer}
                   className="p-3.5 rounded-2xl liquid-glass-btn text-slate-700 dark:text-slate-300 active:scale-95 transition cursor-pointer"
+                  title="Reset Timer"
                 >
                   <RotateCcw className="w-5 h-5" />
                 </button>
@@ -1739,37 +2072,154 @@ export function ClockSuiteTab() {
             </div>
           )}
 
-          {/* Mode B: Focus Session (Zen Mode) */}
+          {/* Mode B: Enhanced Focus Session & Productivity Studio */}
           {timerMode === 'focus' && (
             <div className="space-y-4 animate-fade-in">
-              {/* Focus Duration Centerpiece */}
-              <div className="py-8 px-4 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm text-center space-y-4">
-                <div className="flex items-center justify-center gap-2 text-xs font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider">
-                  <Target className="w-4 h-4" />
-                  <span>Deep Work &amp; Focus Session</span>
+              {/* Daily Focus Streak Banner */}
+              <div className="p-3 sm:p-3.5 rounded-2xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                    <Flame className="w-4 h-4 fill-current" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 block truncate">
+                      Today: {focusStats.sessions} {focusStats.sessions === 1 ? 'Session' : 'Sessions'} Completed
+                    </span>
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate">
+                      {focusStats.totalMinutes} mins of deep, uninterrupted focus
+                    </span>
+                  </div>
+                </div>
+                {focusStats.sessions > 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/25 text-[10.5px] font-black shrink-0">
+                    🔥 In Flow
+                  </span>
+                )}
+              </div>
+
+              {/* Cycle Mode Switcher: Work vs Short Break vs Long Break */}
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl liquid-glass-dock border border-black/10 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => handleSelectCycle('work')}
+                  className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    focusCycleType === 'work'
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  <Target className="w-3.5 h-3.5" />
+                  <span>Deep Work</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectCycle('short_break')}
+                  className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    focusCycleType === 'short_break'
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  <Coffee className="w-3.5 h-3.5" />
+                  <span>Break (5m)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectCycle('long_break')}
+                  className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    focusCycleType === 'long_break'
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Long Break</span>
+                </button>
+              </div>
+
+              {/* Main Focus Centerpiece Card */}
+              <div className="py-7 px-4 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm text-center space-y-4">
+                {/* Active Goal / Purpose */}
+                <div className="flex items-center justify-center gap-2">
+                  <span className={`text-xs font-black uppercase tracking-wider px-3 py-1 rounded-full ${
+                    focusCycleType === 'work'
+                      ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20'
+                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                  }`}>
+                    {focusCycleType === 'work' ? `🎯 ${focusTaskGoal}` : focusCycleType === 'short_break' ? '☕ 5-Min Short Break' : '🌴 15-Min Refresh'}
+                  </span>
                 </div>
 
+                {/* Big Digital Countdown */}
                 <div className="text-6xl sm:text-7xl font-mono font-black tracking-tight text-slate-900 dark:text-slate-100">
                   {focusTimeStr}
                 </div>
 
+                {/* Visual Progress Bar */}
+                <div className="max-w-xs mx-auto space-y-1">
+                  <div className="w-full h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-500 rounded-full ${
+                        focusCycleType === 'work'
+                          ? 'bg-gradient-to-r from-purple-500 to-indigo-500'
+                          : 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                      }`}
+                      style={{ width: `${focusProgressPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-400 font-bold px-0.5">
+                    <span>{focusProgressPercent}% completed</span>
+                    <span>{focusDurationMins}m total</span>
+                  </div>
+                </div>
+
                 {/* Duration Presets */}
                 <div className="flex justify-center gap-2 pt-1 flex-wrap">
-                  {[15, 25, 45, 60].map((mins) => (
+                  {(focusCycleType === 'work'
+                    ? [15, 25, 45, 60]
+                    : focusCycleType === 'short_break'
+                    ? [3, 5, 10]
+                    : [15, 20, 30]
+                  ).map((mins) => (
                     <button
                       key={mins}
                       type="button"
+                      disabled={isFocusRunning}
                       onClick={() => handleSelectFocusMins(mins)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                         focusDurationMins === mins
                           ? 'liquid-glass-accent shadow-sm'
+                          : isFocusRunning
+                          ? 'opacity-40 cursor-not-allowed liquid-glass-btn'
                           : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      {mins} mins
+                      {mins}m
                     </button>
                   ))}
                 </div>
+
+                {/* Goal Tag Chips (when not running) */}
+                {focusCycleType === 'work' && !isFocusRunning && (
+                  <div className="pt-1 flex items-center justify-center gap-1.5 flex-wrap">
+                    {['💻 Coding', '📚 Study', '✍️ Writing', '🎨 Design', '⚡ Deep Work', '📈 Planning'].map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setFocusTaskGoal(tag)}
+                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                          focusTaskGoal === tag
+                            ? 'liquid-glass-accent shadow-sm'
+                            : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* Main Launch Button: Opens Minimalist Zen Pitch Black Screen */}
                 <div className="pt-2 max-w-sm mx-auto">
@@ -1784,6 +2234,40 @@ export function ClockSuiteTab() {
                 </div>
               </div>
 
+              {/* Ambient Audio Sounds (Web Audio Synthesized, 100% Offline) */}
+              <div className="p-4 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Headphones className="w-4 h-4 text-purple-500" />
+                    <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Ambient Focus Audio
+                    </h4>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-bold">100% Offline</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { id: 'none', label: 'Mute' },
+                    { id: 'rain', label: '🌧️ Rain' },
+                    { id: 'whitenoise', label: '🌊 Pink Noise' },
+                    { id: 'binaural', label: '🧘 432Hz Theta' },
+                  ].map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => handleToggleAmbient(s.id as any)}
+                      className={`py-1.5 px-2 rounded-xl text-[11px] font-bold transition text-center truncate ${
+                        ambientSound === s.id
+                          ? 'liquid-glass-accent shadow-sm'
+                          : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* DND & VIP Callers Protection Card */}
               <div className="p-4 sm:p-5 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm space-y-3">
                 <div className="flex items-start justify-between gap-2 border-b border-black/10 dark:border-white/10 pb-3">
@@ -1793,7 +2277,7 @@ export function ClockSuiteTab() {
                       <span>Do Not Disturb (Silence All Notifications)</span>
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      When started, notifications are suppressed. Only specified VIP callers are permitted.
+                      Notifications suppressed during sessions. Only specified VIP callers can ring through.
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-black uppercase shrink-0">
@@ -1851,75 +2335,23 @@ export function ClockSuiteTab() {
         </div>
       )}
 
-      {/* 5. SLEEP CALCULATOR VIEW */}
-      {activeSubTab === 'sleep' && (
-        <div className="space-y-4 animate-fade-in">
-          <div className="p-4 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Target Wake-Up Time
-                </h4>
-                <p className="text-xs text-slate-500">Calculate 90-minute REM sleep cycles</p>
-              </div>
-              <input
-                type="time"
-                value={wakeUpTime}
-                onChange={(e) => setWakeUpTime(e.target.value)}
-                className="px-3 py-1.5 rounded-xl liquid-glass-input font-mono font-bold text-sm outline-none border border-black/10 dark:border-white/10 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">
-              Suggested Bedtimes
-            </h4>
-            {sleepOptions.map((opt) => (
-              <div
-                key={opt.cycles}
-                className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                  opt.isOptimal
-                    ? 'liquid-glass-card border-black/20 dark:border-white/30 shadow-md ring-1 ring-black/10 dark:ring-white/20'
-                    : 'liquid-glass-card border-black/10 dark:border-white/10'
-                }`}
-              >
-                <div>
-                  <div className="text-lg font-mono font-black text-slate-900 dark:text-slate-100">
-                    {opt.bedtimeStr}
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    {opt.hours} hours ({opt.cycles} sleep cycles)
-                  </span>
-                </div>
-                {opt.isOptimal && (
-                  <span className="px-2.5 py-1 rounded-full liquid-glass-accent text-[10px] font-black uppercase tracking-wider">
-                    Recommended
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* MINIMALIST ZEN LIQUID GLASS SCREEN */}
-      {isFocusZenOpen && (
-        <div className="fixed inset-0 z-[250] bg-black/95 backdrop-blur-2xl text-white flex flex-col items-center justify-between p-6 sm:p-10 select-none animate-fade-in overflow-hidden">
+      {/* MINIMALIST ZEN LIQUID GLASS SCREEN (Viewport Portalled) */}
+      {isFocusZenOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-2xl text-white flex flex-col items-center justify-between p-6 sm:p-10 select-none animate-fade-in overflow-hidden">
           {/* Ambient background light orbs */}
-          <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
 
           {/* Top Liquid Glass Status Pill */}
           <div className="w-full flex items-center justify-between text-xs text-slate-400 max-w-md pt-2 z-10">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full liquid-glass-capsule border border-white/15">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+              <span className={`w-2 h-2 rounded-full ${isFocusRunning ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'}`} />
               <span className="font-bold tracking-wider uppercase text-[11px] text-slate-200">
-                Focus Session Active
+                {focusCycleType === 'work' ? focusTaskGoal : 'Break Time'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-slate-300 px-3 py-1.5 rounded-full liquid-glass-capsule border border-white/15">
               <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-              <span>🔕 Notifications Silenced</span>
+              <span>🔕 Suppressed</span>
             </div>
           </div>
 
@@ -1930,14 +2362,26 @@ export function ClockSuiteTab() {
                 {focusTimeStr}
               </div>
               <div className="mt-3 text-xs sm:text-sm font-semibold text-slate-300 tracking-wide text-center">
-                {isFocusRunning ? 'Stay in the zone • Zero distractions' : 'Session Paused'}
+                {isFocusRunning
+                  ? focusCycleType === 'work'
+                    ? `In the flow • ${focusProgressPercent}% complete`
+                    : 'Recharging and resting your mind'
+                  : 'Session Paused'}
+              </div>
+
+              {/* Progress bar inside Zen */}
+              <div className="w-48 sm:w-64 h-1.5 rounded-full bg-white/15 mt-4 overflow-hidden">
+                <div
+                  className="h-full bg-white transition-all duration-500 rounded-full"
+                  style={{ width: `${focusProgressPercent}%` }}
+                />
               </div>
 
               {/* Allowed VIP Callers Summary Chip */}
               {vipCallers.length > 0 && (
                 <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-[11px] text-slate-300">
                   <PhoneCall className="w-3 h-3 text-emerald-400" />
-                  <span>Allowed VIP Callers: {vipCallers.join(', ')}</span>
+                  <span>VIP Callers: {vipCallers.join(', ')}</span>
                 </div>
               )}
             </div>
@@ -1984,7 +2428,8 @@ export function ClockSuiteTab() {
               Minimize &amp; Keep Running in Background
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

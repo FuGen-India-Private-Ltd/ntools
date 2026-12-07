@@ -57,6 +57,61 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/**
+ * Normalizes images (including WebP, GIF, BMP) to JPEG or PNG data URLs for jsPDF
+ */
+async function getCompatibleDataUrl(
+  file: File,
+  quality = 0.95
+): Promise<{ dataUrl: string; format: 'JPEG' | 'PNG' }> {
+  const isPng = file.type === 'image/png';
+  const isJpeg = file.type === 'image/jpeg' || file.type === 'image/jpg';
+
+  if (isPng) {
+    const dataUrl = await fileToDataUrl(file);
+    return { dataUrl, format: 'PNG' };
+  }
+  if (isJpeg) {
+    const dataUrl = await fileToDataUrl(file);
+    return { dataUrl, format: 'JPEG' };
+  }
+
+  // WebP, GIF, SVG, BMP, AVIF -> rasterize cleanly to JPEG via Canvas
+  return new Promise((resolve) => {
+    const previewUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Canvas context unavailable');
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        URL.revokeObjectURL(previewUrl);
+        resolve({ dataUrl, format: 'JPEG' });
+      } catch {
+        URL.revokeObjectURL(previewUrl);
+        fileToDataUrl(file)
+          .then((dataUrl) => resolve({ dataUrl, format: 'JPEG' }))
+          .catch(() => resolve({ dataUrl: '', format: 'JPEG' }));
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(previewUrl);
+      fileToDataUrl(file)
+        .then((dataUrl) => resolve({ dataUrl, format: 'JPEG' }))
+        .catch(() => resolve({ dataUrl: '', format: 'JPEG' }));
+    };
+    img.src = previewUrl;
+  });
+}
+
 export async function convertImagesToPdf(
   items: ImageToPdfItem[],
   options: ImageToPdfOptions = { pageFormat: 'a4_portrait', marginMm: 5, quality: 0.95 }
@@ -70,8 +125,7 @@ export async function convertImagesToPdf(
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const dataUrl = await fileToDataUrl(item.file);
-    const imgType = item.file.type.includes('png') ? 'PNG' : 'JPEG';
+    const { dataUrl, format: imgType } = await getCompatibleDataUrl(item.file, options.quality);
 
     let pageWidth = 210;
     let pageHeight = 297;

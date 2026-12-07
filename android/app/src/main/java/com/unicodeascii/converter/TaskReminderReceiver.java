@@ -43,7 +43,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
             // 1. Immediately dismiss notification
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.cancel(taskId.hashCode());
+                nm.cancel(taskId.hashCode() & 0x7FFFFFFF);
                 nm.cancel(999);
             }
 
@@ -85,6 +85,9 @@ public class TaskReminderReceiver extends BroadcastReceiver {
         String taskId = intent.getStringExtra("taskId");
         String taskTitle = intent.getStringExtra("taskTitle");
         String taskTime = intent.getStringExtra("taskTime");
+        if (taskTime == null || taskTime.isEmpty()) {
+            taskTime = intent.getStringExtra("taskDueTime");
+        }
         String taskDesc = intent.getStringExtra("taskDesc");
 
         if (taskTitle == null || taskTitle.isEmpty()) {
@@ -123,7 +126,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
 
         PendingIntent fullScreenPendingIntent = PendingIntent.getActivity(
             context,
-            (taskId != null ? taskId + "_overlay" : "task_overlay").hashCode(),
+            (taskId != null ? taskId + "_overlay" : "task_overlay").hashCode() & 0x7FFFFFFF,
             overlayIntent,
             flags
         );
@@ -131,10 +134,11 @@ public class TaskReminderReceiver extends BroadcastReceiver {
         // 3. Complete Action Intent
         Intent completeIntent = new Intent(context, TaskReminderReceiver.class);
         completeIntent.setAction(ACTION_COMPLETE_TASK_NOTIF);
+        completeIntent.setPackage(context.getPackageName());
         completeIntent.putExtra("taskId", taskId);
         PendingIntent completePendingIntent = PendingIntent.getBroadcast(
             context,
-            (taskId != null ? taskId + "_comp_notif" : "comp_notif").hashCode(),
+            (taskId != null ? taskId + "_comp_notif" : "comp_notif").hashCode() & 0x7FFFFFFF,
             completeIntent,
             flags
         );
@@ -145,7 +149,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
         appIntent.setData(Uri.parse("app://unicodeascii.converter/#tasks"));
         appIntent.putExtra("route", "tasks");
         appIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent appPendingIntent = PendingIntent.getActivity(context, (taskId != null ? taskId + "_open" : "open").hashCode(), appIntent, flags);
+        PendingIntent appPendingIntent = PendingIntent.getActivity(context, (taskId != null ? taskId + "_open" : "open").hashCode() & 0x7FFFFFFF, appIntent, flags);
 
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
@@ -165,7 +169,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
 
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (notificationManager != null) {
-            notificationManager.notify(taskId != null ? taskId.hashCode() : 999, builder.build());
+            notificationManager.notify(taskId != null ? (taskId.hashCode() & 0x7FFFFFFF) : 999, builder.build());
         }
 
         // Also launch overlay directly

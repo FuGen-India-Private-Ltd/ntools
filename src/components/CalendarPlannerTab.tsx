@@ -9,9 +9,12 @@ import {
   KARNATAKA_INDIAN_HOLIDAYS,
   getNextUpcomingEvent,
   getUpcomingPriorDayAlerts,
+  isBirthdayWishedForCurrentYear,
+  toLocalISODate,
 } from '../lib/calendarStorage';
 import { getStoredTasks, TaskItem } from '../lib/tasksStorage';
 import { syncCalendarToNative } from '../lib/widgetSyncBridge';
+import { lockBodyScroll, unlockBodyScroll } from '../lib/scrollLock';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -32,7 +35,11 @@ import {
   Gift,
 } from 'lucide-react';
 
-export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
+export const CalendarPlannerTab = React.memo(function CalendarPlannerTab({
+  isActive = true,
+}: {
+  isActive?: boolean;
+}) {
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
     try {
       const hash = window.location.hash.replace(/^#\/?/, '');
@@ -40,7 +47,7 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
       const date = params.get('date');
       if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
     } catch {}
-    return new Date().toISOString().split('T')[0];
+    return toLocalISODate();
   });
   const [currentDate, setCurrentDate] = useState(() => {
     try {
@@ -84,7 +91,6 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
     return () => window.removeEventListener('open-calendar-date', handleOpenDate);
   }, []);
 
-
   // Add Event / Birthday Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'event' | 'birthday' | 'anniversary'>('event');
@@ -93,6 +99,43 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
   const [eventStartTime, setEventStartTime] = useState('09:00');
   const [eventEndTime, setEventEndTime] = useState('10:00');
   const [eventDesc, setEventDesc] = useState('');
+
+  // Lock background scrolling while modal is open
+  useEffect(() => {
+    if (isModalOpen) {
+      lockBodyScroll();
+      return () => {
+        unlockBodyScroll();
+      };
+    }
+  }, [isModalOpen]);
+
+  // Intercept back gesture / hardware button to dismiss modal first
+  useEffect(() => {
+    const handleSubViewBack = (e: any) => {
+      if (!isActive) return;
+      if (e.detail?.activeModule && e.detail.activeModule !== 'calendar') return;
+      if (isModalOpen) {
+        e.preventDefault();
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('app-subview-back', handleSubViewBack);
+    return () => window.removeEventListener('app-subview-back', handleSubViewBack);
+  }, [isModalOpen]);
+
+  // Listen to native notification completion broadcasts
+  useEffect(() => {
+    const handleNativeUpdate = () => {
+      setEvents(getStoredCalendarEvents());
+    };
+    window.addEventListener('calendar-event-completed', handleNativeUpdate);
+    window.addEventListener('birthday-wished-updated', handleNativeUpdate);
+    return () => {
+      window.removeEventListener('calendar-event-completed', handleNativeUpdate);
+      window.removeEventListener('birthday-wished-updated', handleNativeUpdate);
+    };
+  }, []);
 
   // Avoid running blocking native sync during initial component mount
   const isFirstMountRef = useRef(true);
@@ -118,22 +161,22 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
   const todayMonth = () => {
     const today = new Date();
     setCurrentDate(today);
-    handleSelectDate(today.toISOString().split('T')[0]);
+    handleSelectDate(toLocalISODate(today));
   };
 
   const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = toLocalISODate();
 
   const openAddModal = (mode: 'event' | 'birthday' | 'anniversary') => {
     setModalMode(mode);
     if (mode === 'birthday') {
       setEventCategory('birthday');
       setEventTitle('');
-      setEventDesc('Annual Birthday Celebration 🎂');
+      setEventDesc('Annual Birthday Celebration ');
     } else if (mode === 'anniversary') {
       setEventCategory('anniversary');
       setEventTitle('');
-      setEventDesc('Anniversary Celebration 💍');
+      setEventDesc('Anniversary Celebration ');
     } else {
       setEventCategory('personal');
       setEventTitle('');
@@ -164,10 +207,26 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
   };
 
   const handleToggleComplete = (id: string) => {
-    setEvents(
-      events.map((evt) =>
-        evt.id === id ? { ...evt, isCompleted: !evt.isCompleted } : evt
-      )
+    setEvents((prev) =>
+      prev.map((evt) => {
+        if (evt.id === id) {
+          const newCompleted = !evt.isCompleted;
+          if (newCompleted) {
+            window.dispatchEvent(
+              new CustomEvent('app-toast', {
+                detail: {
+                  id: `completed-${Date.now()}`,
+                  type: 'success',
+                  title: '✓ Event Completed',
+                  description: `"${evt.title}" marked as complete.`,
+                },
+              })
+            );
+          }
+          return { ...evt, isCompleted: newCompleted };
+        }
+        return evt;
+      })
     );
   };
 
@@ -176,18 +235,21 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
   };
 
   const handleToggleWished = (id: string) => {
+    const currentYear = new Date().getFullYear();
+    const todayIso = toLocalISODate();
     setEvents((prev) =>
       prev.map((evt) => {
         if (evt.id === id) {
-          const newWished = !evt.isWished;
+          const alreadyWished = isBirthdayWishedForCurrentYear(evt, currentYear);
+          const newWished = !alreadyWished;
           if (newWished) {
             window.dispatchEvent(
               new CustomEvent('app-toast', {
                 detail: {
                   id: `wished-${Date.now()}`,
                   type: 'success',
-                  title: '🎉 Marked as Wished!',
-                  description: `Birthday wish recorded for "${evt.title}". 🎉`,
+                  title: ' Marked as Wished!',
+                  description: `Birthday wish recorded for "${evt.title}".`,
                 },
               })
             );
@@ -195,7 +257,7 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
           return {
             ...evt,
             isWished: newWished,
-            wishedDate: newWished ? new Date().toISOString() : undefined,
+            wishedDate: newWished ? todayIso : undefined,
           };
         }
         return evt;
@@ -204,13 +266,15 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
   };
 
   // Pre-index items by date for O(1) instantaneous calendar grid lookups
-  const { activeEventDates, birthdayDates, activeTaskDates, holidayDaysMap } = useMemo(() => {
+  const { activeEventDates, birthdayMonthDays, activeTaskDates, holidayDaysMap } = useMemo(() => {
     const evDates = new Set<string>();
-    const bdayDates = new Set<string>();
+    const bdayMDs = new Set<string>();
     for (const e of events) {
       if (!e.isCompleted) {
         evDates.add(e.date);
-        if (e.category === 'birthday') bdayDates.add(e.date);
+        if (e.category === 'birthday') {
+          bdayMDs.add(e.date.slice(5)); // e.g. "10-24"
+        }
       }
     }
     const tDates = new Set<string>();
@@ -223,7 +287,7 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
     }
     return {
       activeEventDates: evDates,
-      birthdayDates: bdayDates,
+      birthdayMonthDays: bdayMDs,
       activeTaskDates: tDates,
       holidayDaysMap: hDays,
     };
@@ -231,9 +295,19 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
 
   // All events and tasks for the selected date, sorted with active events first
   const activeDateEvents = useMemo(() => {
+    const selMonthDay = selectedDateStr.slice(5);
     return events
-      .filter((e) => e.date === selectedDateStr)
-      .sort((a, b) => (a.isCompleted ? 1 : 0) - (b.isCompleted ? 1 : 0));
+      .filter((e) => {
+        if (e.category === 'birthday' || e.category === 'anniversary') {
+          return e.date.slice(5) === selMonthDay;
+        }
+        return e.date === selectedDateStr;
+      })
+      .sort((a, b) => {
+        const aDone = a.category === 'birthday' ? isBirthdayWishedForCurrentYear(a) : a.isCompleted;
+        const bDone = b.category === 'birthday' ? isBirthdayWishedForCurrentYear(b) : b.isCompleted;
+        return (aDone ? 1 : 0) - (bDone ? 1 : 0);
+      });
   }, [events, selectedDateStr]);
 
   const activeDateTasks = useMemo(() => {
@@ -303,10 +377,10 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                     {alert.isBirthday
                       ? alert.isWished
-                        ? '🎉 Wished! Reminder completed.'
+                        ? ' Wished! Reminder completed.'
                         : alert.isTomorrow
-                        ? 'Tomorrow is their birthday 🎂'
-                        : 'Today is their birthday 🎉'
+                        ? 'Tomorrow is their birthday '
+                        : 'Today is their birthday '
                       : alert.time
                       ? `Scheduled at ${alert.time}`
                       : 'Prior-day upcoming event notice'}
@@ -314,29 +388,20 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                 </div>
               </div>
 
-              {alert.isBirthday && (
-                <button
-                  type="button"
-                  onClick={() => handleToggleWished(alert.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 ${
-                    alert.isWished
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                      : 'bg-rose-600 text-white shadow-sm hover:bg-rose-700'
-                  }`}
-                >
-                  {alert.isWished ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                      <span>Wished 🎉</span>
-                    </>
-                  ) : (
-                    <>
-                      <Gift className="w-3.5 h-3.5" />
-                      <span>Mark Wished</span>
-                    </>
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => alert.isBirthday ? handleToggleWished(alert.id) : handleToggleComplete(alert.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 ${
+                  alert.isWished || alert.event?.isCompleted
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                    : alert.isBirthday
+                    ? 'bg-rose-600 text-white shadow-sm hover:bg-rose-700'
+                    : 'liquid-glass-accent shadow-sm'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>{(alert.isWished || alert.event?.isCompleted) ? 'OK ✓' : 'OK'}</span>
+              </button>
             </div>
           ))}
         </div>
@@ -346,62 +411,6 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Column: Calendar & Controls */}
         <div className="lg:col-span-7 space-y-3">
-          {/* Month Navigation & Actions Header */}
-          <div className="liquid-glass-card liquid-specular rounded-3xl p-4 sm:p-5 flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={prevMonth}
-                className="liquid-glass-btn p-2 rounded-xl text-slate-700 dark:text-slate-300 transition active:scale-95 cursor-pointer"
-                aria-label="Previous Month"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 px-1 select-none min-w-[140px] text-center">
-                {monthName}
-              </h2>
-
-              <button
-                type="button"
-                onClick={nextMonth}
-                className="liquid-glass-btn p-2 rounded-xl text-slate-700 dark:text-slate-300 transition active:scale-95 cursor-pointer"
-                aria-label="Next Month"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={todayMonth}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 ml-1 transition cursor-pointer"
-              >
-                Today
-              </button>
-            </div>
-
-            {/* Quick Add Buttons & View Toggle */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => openAddModal('birthday')}
-                className="liquid-glass-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl text-slate-800 dark:text-slate-200 text-xs font-bold transition active:scale-95 cursor-pointer"
-              >
-                <Cake className="w-4 h-4" />
-                <span>+ Birthday</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAddModal('event')}
-                className="liquid-glass-accent inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-black shadow-sm transition active:scale-95 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>+ Event</span>
-              </button>
-            </div>
-          </div>
-
           {/* Upcoming Event Alert Banner */}
           {upcoming && (
             <div className="liquid-glass-card liquid-specular px-4 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-xs">
@@ -417,10 +426,68 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
             </div>
           )}
 
-          {/* Month Calendar Grid */}
-          <div className="liquid-glass-card liquid-specular rounded-3xl p-3.5 sm:p-5 space-y-2">
+          {/* Unified Month Calendar Card with Integrated Month Navigation & Action Buttons */}
+          <div className="liquid-glass-card liquid-specular rounded-3xl p-3.5 sm:p-4 space-y-3">
+            {/* Integrated Month Controls & Quick Add Buttons */}
+            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-black/10 dark:border-white/10 pb-2.5">
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                <button
+                  type="button"
+                  onClick={prevMonth}
+                  className="liquid-glass-btn p-1.5 rounded-xl text-slate-700 dark:text-slate-300 transition active:scale-95 cursor-pointer"
+                  aria-label="Previous Month"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 px-1 select-none min-w-[130px] text-center">
+                  {monthName}
+                </h2>
+
+                <button
+                  type="button"
+                  onClick={nextMonth}
+                  className="liquid-glass-btn p-1.5 rounded-xl text-slate-700 dark:text-slate-300 transition active:scale-95 cursor-pointer"
+                  aria-label="Next Month"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={todayMonth}
+                  className="px-2 py-1 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer"
+                >
+                  Today
+                </button>
+              </div>
+
+              {/* Quick Add Buttons without duplicate plus symbols */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openAddModal('birthday')}
+                  className="liquid-glass-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-slate-800 dark:text-slate-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+                  title="Add Birthday"
+                >
+                  <Cake className="w-3.5 h-3.5" />
+                  <span>Birthday</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openAddModal('event')}
+                  className="liquid-glass-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-black shadow-sm transition active:scale-95 cursor-pointer"
+                  title="Add Event"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Event</span>
+                </button>
+              </div>
+            </div>
+
             {/* Days of Week Header */}
-            <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-xs font-bold text-slate-400 py-1">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-xs font-bold text-slate-400 py-0.5">
               <span>Sun</span>
               <span>Mon</span>
               <span>Tue</span>
@@ -442,9 +509,9 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                 const isSelected = dateStr === selectedDateStr;
                 const isToday = dateStr === todayStr;
 
-                const hasBirthdays = birthdayDates.has(dateStr);
+                const hasBirthdays = birthdayMonthDays.has(dateStr.slice(5));
                 const hasHoliday = holidayDaysMap.has(dayNumber);
-                const hasAnyItem = activeEventDates.has(dateStr) || activeTaskDates.has(dateStr) || hasHoliday;
+                const hasAnyItem = activeEventDates.has(dateStr) || hasBirthdays || activeTaskDates.has(dateStr) || hasHoliday;
 
                 return (
                   <div
@@ -473,9 +540,9 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                     {/* Status Dot / Birthday / Festival Indicator */}
                     <div className="h-2 flex items-center justify-center gap-0.5">
                       {hasBirthdays ? (
-                        <span className="text-[9px] leading-none" title="Birthday">🎂</span>
+                        <span className="text-[9px] leading-none" title="Birthday"></span>
                       ) : hasHoliday ? (
-                        <span className="text-[8px] leading-none" title="Festival / Holiday">🌟</span>
+                        <span className="text-[8px] leading-none" title="Festival / Holiday"></span>
                       ) : hasAnyItem ? (
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${
@@ -512,18 +579,20 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                   type="button"
                   onClick={() => openAddModal('birthday')}
                   className="liquid-glass-btn px-2.5 py-1.5 rounded-xl text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                  title="Add Birthday"
                 >
                   <Cake className="w-3.5 h-3.5" />
-                  <span>+ Birthday</span>
+                  <span>Birthday</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => openAddModal('event')}
                   className="liquid-glass-accent px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm transition cursor-pointer"
+                  title="Add Event"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Event</span>
+                  <span>Event</span>
                 </button>
               </div>
             </div>
@@ -556,7 +625,7 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                   onClick={() => openAddModal('birthday')}
                   className="text-slate-700 dark:text-slate-300 font-bold hover:underline"
                 >
-                  + Add Birthday
+                  Add Birthday
                 </button>
                 <span>•</span>
                 <button
@@ -564,25 +633,29 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                   onClick={() => openAddModal('event')}
                   className="text-slate-700 dark:text-slate-300 font-bold hover:underline"
                 >
-                  + Add Event
+                  Add Event
                 </button>
               </div>
             </div>
           ) : (
             <>
               {/* Event & Birthday Cards */}
-              {activeDateEvents.map((evt) => (
-                <div
-                  key={evt.id}
-                  className={`p-3.5 sm:p-4 rounded-2xl border transition space-y-1.5 ${
-                    evt.isCompleted
-                      ? 'bg-black/[0.02] dark:bg-white/[0.02] border-black/5 dark:border-white/5 opacity-75'
-                      : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/10 dark:border-white/10'
-                  }`}
-                >
+              {activeDateEvents.map((evt) => {
+                const isBday = evt.category === 'birthday';
+                const isDone = isBday ? isBirthdayWishedForCurrentYear(evt) : evt.isCompleted;
+
+                return (
+                  <div
+                    key={evt.id}
+                    className={`p-3.5 sm:p-4 rounded-2xl border transition space-y-1.5 ${
+                      isDone
+                        ? 'bg-black/[0.02] dark:bg-white/[0.02] border-black/5 dark:border-white/5 opacity-75'
+                        : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/10 dark:border-white/10'
+                    }`}
+                  >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {evt.category === 'birthday' ? (
+                      {isBday ? (
                         <div className="p-2 rounded-xl liquid-glass-accent shrink-0">
                           <Cake className="w-4 h-4" />
                         </div>
@@ -591,19 +664,14 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                           <Heart className="w-4 h-4" />
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleComplete(evt.id)}
-                          className="w-5 h-5 rounded-lg border flex items-center justify-center transition shrink-0 border-white/30 dark:border-white/20 hover:border-black/50 dark:hover:border-white/50 bg-white/40 dark:bg-black/40 cursor-pointer"
-                          title={evt.isCompleted ? 'Mark as incomplete' : 'Click to complete event'}
-                        >
-                          {evt.isCompleted && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        </button>
+                        <div className="p-2 rounded-xl liquid-glass text-slate-700 dark:text-slate-300 shrink-0">
+                          <CalendarDays className="w-4 h-4" />
+                        </div>
                       )}
 
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 ${evt.isCompleted ? 'line-through text-slate-400 dark:text-slate-500' : ''}`}>
+                          <span className={`text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 ${isDone ? 'line-through text-slate-400 dark:text-slate-500' : ''}`}>
                             {evt.title}
                           </span>
 
@@ -625,7 +693,7 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                               </span>
                             ) : (
                               <span className="text-[9.5px] px-2 py-0.5 rounded-full font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
-                                Birthday 🎂
+                                Birthday 
                               </span>
                             )
                           )}
@@ -643,30 +711,22 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {evt.category === 'birthday' && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleWished(evt.id)}
-                          className={`px-2.5 py-1 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer flex items-center gap-1 ${
-                            evt.isWished
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                              : 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
-                          }`}
-                          title={evt.isWished ? 'Mark as not wished' : 'Mark as wished'}
-                        >
-                          {evt.isWished ? (
-                            <>
-                              <Check className="w-3 h-3 stroke-[3]" />
-                              <span>Wished 🎉</span>
-                            </>
-                          ) : (
-                            <>
-                              <Gift className="w-3 h-3" />
-                              <span>Mark Wished</span>
-                            </>
-                          )}
-                        </button>
-                      )}
+                      {/* Complete / OK Action Button */}
+                      <button
+                        type="button"
+                        onClick={() => isBday ? handleToggleWished(evt.id) : handleToggleComplete(evt.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-black transition active:scale-95 cursor-pointer flex items-center gap-1.5 ${
+                          isDone
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                            : isBday
+                            ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
+                            : 'liquid-glass-accent shadow-sm'
+                        }`}
+                        title={isDone ? 'Mark as incomplete' : 'Complete action'}
+                      >
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        <span>{isDone ? 'OK ✓' : 'OK'}</span>
+                      </button>
 
                       <button
                         type="button"
@@ -685,7 +745,8 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
                     </p>
                   )}
                 </div>
-              ))}
+              );
+            })}
 
               {/* Active Tasks for Selected Date */}
               {activeDateTasks.map((t) => (
@@ -788,10 +849,22 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
 
       {/* Add Event / Birthday Dialog Modal (Non-clipping, fully scrollable, z-[100] on top of all navs) */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in overscroll-contain"
+          style={{ overscrollBehavior: 'contain', touchAction: 'pan-y' }}
+          onClick={() => setIsModalOpen(false)}
+          onTouchMove={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (!target?.closest('.overflow-y-auto')) {
+              e.preventDefault();
+            }
+          }}
+        >
           <form
             onSubmit={handleAddEvent}
-            className="liquid-glass-card liquid-specular w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[88dvh] flex flex-col shadow-2xl border border-white/30 dark:border-white/15 relative z-[100]"
+            onClick={(e) => e.stopPropagation()}
+            style={{ overscrollBehavior: 'contain' }}
+            className="liquid-glass-card liquid-specular w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[88dvh] flex flex-col shadow-2xl border border-white/30 dark:border-white/15 relative z-[100] overscroll-contain"
           >
             {/* Sticky Header */}
             <div className="p-5 border-b border-white/10 dark:border-white/5 flex items-center justify-between shrink-0">
@@ -833,7 +906,10 @@ export const CalendarPlannerTab = React.memo(function CalendarPlannerTab() {
             </div>
 
             {/* Scrollable Form Body */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+            <div
+              onTouchMove={(e) => e.stopPropagation()}
+              className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4"
+            >
               {/* Type Category Picker */}
               <div>
                 <label className="text-xs font-bold text-slate-400 block mb-1.5">Category</label>

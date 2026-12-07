@@ -9,7 +9,8 @@ import {
   saveStoredTasks,
   getDueDateBadge,
 } from '../lib/tasksStorage';
-import { syncTasksToNative } from '../lib/widgetSyncBridge';
+import { syncTasksToNative, getTasksFromNative } from '../lib/widgetSyncBridge';
+import { toLocalISODate } from '../lib/calendarStorage';
 import {
   CheckSquare,
   Square,
@@ -25,7 +26,7 @@ import {
   ListTodo,
 } from 'lucide-react';
 
-export function TasksTab() {
+export function TasksTab({ isActive = true }: { isActive?: boolean }) {
   const [tasks, setTasks] = useState<TaskItem[]>(() => getStoredTasks());
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'completed'>('pending');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -41,7 +42,7 @@ export function TasksTab() {
   // New task form state
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [dueDate, setDueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [dueDate, setDueDate] = useState(() => toLocalISODate());
   const [dueTime, setDueTime] = useState('12:00');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [category, setCategory] = useState<TaskCategory>('study');
@@ -51,6 +52,47 @@ export function TasksTab() {
     syncTasksToNative(tasks);
   }, [tasks]);
 
+  // Bidirectional reconciliation: sync completions made from TasksWidget
+  const reconcileTasks = async () => {
+    try {
+      const nativeTasks = await getTasksFromNative();
+      if (!nativeTasks || nativeTasks.length === 0) return;
+      const stored = getStoredTasks();
+      let changed = false;
+      const updated = stored.map((t) => {
+        const nat = nativeTasks.find((n: any) => n.id === t.id);
+        if (nat && nat.isCompleted !== t.isCompleted) {
+          changed = true;
+          return { ...t, isCompleted: nat.isCompleted, completedAt: nat.completedAt || t.completedAt };
+        }
+        return t;
+      });
+      if (changed) {
+        setTasks(updated);
+        saveStoredTasks(updated);
+      }
+    } catch (e) {
+      console.debug('Task reconciliation notice:', e);
+    }
+  };
+
+  useEffect(() => {
+    reconcileTasks();
+    window.addEventListener('tasks-updated', reconcileTasks);
+    window.addEventListener('focus', reconcileTasks);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        reconcileTasks();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('tasks-updated', reconcileTasks);
+      window.removeEventListener('focus', reconcileTasks);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   useEffect(() => {
     const handleCreate = () => {
       setIsAdding(true);
@@ -58,6 +100,19 @@ export function TasksTab() {
     window.addEventListener('create-new-task', handleCreate);
     return () => window.removeEventListener('create-new-task', handleCreate);
   }, []);
+
+  useEffect(() => {
+    const handleSubViewBack = (e: any) => {
+      if (!isActive) return;
+      if (e.detail?.activeModule && e.detail.activeModule !== 'tasks') return;
+      if (isAdding) {
+        e.preventDefault();
+        setIsAdding(false);
+      }
+    };
+    window.addEventListener('app-subview-back', handleSubViewBack);
+    return () => window.removeEventListener('app-subview-back', handleSubViewBack);
+  }, [isAdding]);
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();

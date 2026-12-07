@@ -1,7 +1,11 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   X,
-  Compass,
+  Folder,
+  FileText,
+  Clock,
+  Calculator,
+  Calendar,
   Layers,
   Sparkles,
   MoveHorizontal,
@@ -61,21 +65,21 @@ export function ArcSliderTutorialModal({ isOpen, onClose }: ArcSliderTutorialMod
 
           {/* Dial Sample Icons */}
           <div className="flex items-center gap-3 z-10 pt-2">
-            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-60">
-              📁
+            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-60 text-slate-700 dark:text-slate-300">
+              <Folder className="w-4 h-4" />
             </div>
-            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-80">
-              📝
+            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-80 text-slate-700 dark:text-slate-300">
+              <FileText className="w-4 h-4" />
             </div>
             {/* Center Active Crown */}
             <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-base shadow-lg shadow-indigo-500/40 animate-pulse">
-              ⏰
+              <Clock className="w-5 h-5" />
             </div>
-            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-80">
-              🧮
+            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-80 text-slate-700 dark:text-slate-300">
+              <Calculator className="w-4 h-4" />
             </div>
-            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-60">
-              📅
+            <div className="w-9 h-9 rounded-xl bg-black/10 dark:bg-white/10 flex items-center justify-center text-xs opacity-60 text-slate-700 dark:text-slate-300">
+              <Calendar className="w-4 h-4" />
             </div>
           </div>
 
@@ -95,7 +99,7 @@ export function ArcSliderTutorialModal({ isOpen, onClose }: ArcSliderTutorialMod
             <div>
               <strong className="font-bold text-slate-900 dark:text-slate-100">1. Smooth Drag &amp; Slide</strong>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Place your thumb anywhere on the bottom dial and drag left or right to smoothly rotate through all 10 tools.
+                Place your thumb anywhere on the bottom dial and drag left or right to smoothly rotate through all tools.
               </p>
             </div>
           </div>

@@ -108,6 +108,23 @@ export function FinancialCalculatorView() {
                 className="w-full bg-transparent font-mono text-lg font-bold text-slate-900 dark:text-slate-100 outline-none"
               />
             </div>
+            {/* Quick Amount Chips */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {[500, 1000, 2500, 5000, 10000].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setGstAmount(amt)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold transition active:scale-95 ${
+                    gstAmount === amt
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  ₹{amt.toLocaleString('en-IN')}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Slabs */}
@@ -219,6 +236,23 @@ export function FinancialCalculatorView() {
               onChange={(e) => setTenureYears(parseInt(e.target.value, 10))}
               className="w-full liquid-slider my-2"
             />
+            {/* Quick Tenure Chips */}
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {[1, 3, 5, 7, 10, 15, 20, 25].map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => setTenureYears(yr)}
+                  className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition active:scale-95 ${
+                    tenureYears === yr
+                      ? 'liquid-glass-accent shadow-sm'
+                      : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {yr}Y
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Monthly EMI Highlight Card */}

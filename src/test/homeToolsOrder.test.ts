@@ -6,13 +6,12 @@ const DEFAULT_TOOL_IDS: AppModule[] = [
   'calc',
   'clock',
   'calendar',
-  'converter',
   'tasks',
   'notes',
   'widgets',
   'recorder',
-  'compass',
   'settings',
+  'converter',
 ];
 
 const STORAGE_KEY = 'ntools_home_tools_order';
@@ -78,8 +77,8 @@ describe('Home Tools Ordering & Persistence', () => {
 
   it('correctly reorders items when shifted', () => {
     const initial = [...DEFAULT_TOOL_IDS];
-    // Move 'converter' (index 4) to index 0 (top)
-    const updated = moveToolOrder(initial, 4, 0);
+    const converterIdx = initial.indexOf('converter');
+    const updated = moveToolOrder(initial, converterIdx, 0);
     expect(updated[0]).toBe('converter');
     expect(updated.length).toBe(DEFAULT_TOOL_IDS.length);
     expect(updated[1]).toBe('files');
@@ -96,7 +95,6 @@ describe('Home Tools Ordering & Persistence', () => {
       'notes',
       'widgets',
       'recorder',
-      'compass',
       'settings',
     ];
     fakeStorage.setItem(STORAGE_KEY, JSON.stringify(customOrder));

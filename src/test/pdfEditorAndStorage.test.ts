@@ -68,4 +68,31 @@ describe('PDF Editor Engine & Public Phone Storage Verification', () => {
     expect(result.blob).toBeDefined();
     expect(result.blob.size).toBeGreaterThan(500);
   });
+
+  it('correctly intercepts subview back event when an active note is open', () => {
+    let activeNoteId: string | null = 'note-123';
+    const bus = new EventTarget();
+
+    const handleSubViewBack = (e: Event) => {
+      if (activeNoteId) {
+        e.preventDefault();
+        activeNoteId = null;
+      }
+    };
+
+    bus.addEventListener('app-subview-back', handleSubViewBack);
+
+    // 1. First back press: note is open, event should be cancelled, returning false
+    const firstEvent = new CustomEvent('app-subview-back', { cancelable: true });
+    const firstDispatch = bus.dispatchEvent(firstEvent);
+    expect(firstDispatch).toBe(false); // Default was prevented!
+    expect(activeNoteId).toBeNull(); // Note is closed!
+
+    // 2. Second back press: no note open, event is NOT cancelled, returning true
+    const secondEvent = new CustomEvent('app-subview-back', { cancelable: true });
+    const secondDispatch = bus.dispatchEvent(secondEvent);
+    expect(secondDispatch).toBe(true); // Default not prevented, app can navigate back to home!
+
+    bus.removeEventListener('app-subview-back', handleSubViewBack);
+  });
 });

@@ -71,6 +71,16 @@ export function autoCloseParentheses(expr: string): string {
   return expr;
 }
 
+export function sanitizeMathExpression(expr: string): string {
+  if (!expr) return '';
+  let trimmed = expr.trim();
+  // Strip trailing binary operators if user evaluates right after typing an operator
+  while (/[+−×÷*\/^,]$/.test(trimmed)) {
+    trimmed = trimmed.slice(0, -1).trim();
+  }
+  return autoCloseParentheses(trimmed);
+}
+
 // --------------------------------------------------------------------------
 // ROBUST TOKENIZER & RECURSIVE-DESCENT AST EVALUATOR
 // --------------------------------------------------------------------------
@@ -82,6 +92,7 @@ type TokenType =
   | 'FACT'
   | 'LPAREN'
   | 'RPAREN'
+  | 'COMMA'
   | 'EOF';
 
 interface Token {
@@ -214,6 +225,11 @@ function tokenize(input: string): Token[] {
       i++;
       continue;
     }
+    if (ch === ',') {
+      tokens.push({ type: 'COMMA', value: ',' });
+      i++;
+      continue;
+    }
 
     i++;
   }
@@ -254,6 +270,7 @@ class Parser {
   private tokens: Token[];
   private pos = 0;
   private isRadians: boolean;
+  private isLastPostfixPercent = false;
 
   constructor(tokens: Token[], isRadians: boolean) {
     this.tokens = tokens;
@@ -275,17 +292,21 @@ class Parser {
 
   // Level 1: Addition & Subtraction (+, -) with standard percentage semantics
   private parseAddSub(): number {
+    this.isLastPostfixPercent = false;
     let left = this.parseMulDiv();
 
     while (this.peek().type === 'OP' && (this.peek().value === '+' || this.peek().value === '-')) {
       const op = this.next().value;
+      this.isLastPostfixPercent = false;
       const right = this.parseMulDiv();
 
-      // Check if right was a percentage (indicated by immediate percent token or semantics)
+      // Check if right was a percentage (e.g. 100 + 10% = 110, 100 - 20% = 80)
+      const effectiveRight = this.isLastPostfixPercent ? left * right : right;
+
       if (op === '+') {
-        left = left + right;
+        left = left + effectiveRight;
       } else {
-        left = left - right;
+        left = left - effectiveRight;
       }
     }
 
@@ -349,6 +370,7 @@ class Parser {
       } else if (this.peek().type === 'PERCENT') {
         this.next(); // consume '%'
         val = val / 100;
+        this.isLastPostfixPercent = true;
       } else {
         break;
       }
@@ -382,20 +404,45 @@ class Parser {
       if (ident === 'pi') return Math.PI;
       if (ident === 'e') return Math.E;
 
-      // Functions with parentheses
-      let arg = 0;
+      // Functions with parentheses (supports single and multi-arguments, e.g. mod(10, 3))
+      const args: number[] = [];
       if (this.peek().type === 'LPAREN') {
         this.next(); // consume '('
-        arg = this.parseAddSub();
+        if (this.peek().type !== 'RPAREN' && this.peek().type !== 'EOF') {
+          args.push(this.parseAddSub());
+          while (this.peek().type === 'COMMA') {
+            this.next(); // consume ','
+            args.push(this.parseAddSub());
+          }
+        }
         if (this.peek().type === 'RPAREN') {
           this.next(); // consume ')'
         }
       } else {
         // Function called without parens directly preceding a number or unary e.g. √16
-        arg = this.parseUnary();
+        args.push(this.parseUnary());
       }
 
+      const arg = args[0] ?? 0;
+
       switch (ident) {
+        case 'mod': {
+          const a = args[0] ?? 0;
+          const b = args[1] ?? 1;
+          if (b === 0) return NaN;
+          return ((a % b) + b) % b;
+        }
+        case 'pow': {
+          const base = args[0] ?? 0;
+          const exp = args[1] ?? 1;
+          return Math.pow(base, exp);
+        }
+        case 'min': {
+          return args.length > 0 ? Math.min(...args) : 0;
+        }
+        case 'max': {
+          return args.length > 0 ? Math.max(...args) : 0;
+        }
         case 'sin': {
           if (!this.isRadians) {
             const deg = arg % 360;
@@ -476,7 +523,7 @@ export function evaluateMathExpression(
   if (!expr || !expr.trim()) return { result: '0' };
 
   try {
-    const balanced = autoCloseParentheses(expr.trim());
+    const balanced = sanitizeMathExpression(expr);
     const tokens = tokenize(balanced);
 
     if (tokens.length <= 1) {

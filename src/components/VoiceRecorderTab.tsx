@@ -17,6 +17,7 @@ import {
   Volume2,
   Sparkles,
   CheckCircle2,
+  RotateCcw,
 } from 'lucide-react';
 import { Share } from '@capacitor/share';
 import { Capacitor } from '@capacitor/core';
@@ -26,6 +27,11 @@ import {
   requestAudioPermissionNative,
   openAppDetailsSettingsNative,
 } from '../lib/widgetSyncBridge';
+import {
+  loadAllVoiceRecordings,
+  persistVoiceRecording,
+  removeVoiceRecording,
+} from '../lib/voiceRecordingsStorage';
 
 export type RecordingCategory = 'note' | 'meeting' | 'lecture' | 'idea' | 'interview';
 
@@ -49,7 +55,7 @@ export const RECORDING_CATEGORIES: Record<
   { label: string; badge: string; dot: string }
 > = {
   note: {
-    label: 'Voice Note',
+    label: 'Note',
     badge: 'bg-black/5 dark:bg-white/10 text-slate-700 dark:text-slate-300 border-black/10 dark:border-white/15',
     dot: 'bg-slate-400 dark:bg-slate-400',
   },
@@ -77,7 +83,7 @@ export const RECORDING_CATEGORIES: Record<
 
 const PLAYBACK_SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
 
-export function VoiceRecorderTab() {
+export function VoiceRecorderTab({ isActive = true }: { isActive?: boolean }) {
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -101,22 +107,7 @@ export function VoiceRecorderTab() {
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
 
   // Recordings list
-  const [recordings, setRecordings] = useState<SavedRecording[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (!saved) return [];
-      const parsed = JSON.parse(saved);
-      // Ensure backward-compatibility with previously saved items
-      return parsed.map((item: any, idx: number) => ({
-        ...item,
-        category: item.category || 'note',
-        isFavorite: !!item.isFavorite,
-        peaks: item.peaks && item.peaks.length > 0 ? item.peaks : generatePseudoPeaks(idx + 1),
-      }));
-    } catch {
-      return [];
-    }
-  });
+  const [recordings, setRecordings] = useState<SavedRecording[]>([]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -128,10 +119,14 @@ export function VoiceRecorderTab() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timerIntervalRef = useRef<any>(null);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
+  const playbackRafRef = useRef<number | null>(null);
   const livePeaksRef = useRef<number[]>([]);
+  const recordingStartTimeRef = useRef<number>(0);
+  const recordingSecondsRef = useRef<number>(0);
+  const lastPeakSampleTimeRef = useRef<number>(0);
   const smoothedHeightsRef = useRef<number[]>(new Array(44).fill(0));
 
-  // Helper to generate representative waveform peaks if not recorded
+  // Helper to generate representative waveform peaks
   function generatePseudoPeaks(seed = 1): number[] {
     const peaks: number[] = [];
     for (let i = 0; i < 36; i++) {
@@ -143,37 +138,114 @@ export function VoiceRecorderTab() {
     return peaks;
   }
 
-  // Save recordings to localStorage whenever updated
+  // Load from persistent IndexedDB storage (and migrate legacy localStorage) on mount
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(recordings));
-    } catch (e) {
-      console.error('Failed to save recordings to localStorage:', e);
-    }
-  }, [recordings]);
+    let active = true;
+    loadAllVoiceRecordings().then((loaded) => {
+      if (active) {
+        setRecordings(
+          loaded.map((item: any, idx: number) => ({
+            ...item,
+            category: item.category || 'note',
+            isFavorite: !!item.isFavorite,
+            peaks: item.peaks && item.peaks.length > 0 ? item.peaks : generatePseudoPeaks(idx + 1),
+          }))
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // Audio Playback Listeners
+  // 60fps Audio Playback Listeners & Seeker Bar RAF loop
   useEffect(() => {
     const audio = audioElementRef.current;
     if (!audio) return;
+
+    const stopPlaybackLoop = () => {
+      if (playbackRafRef.current) {
+        cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
+    };
+
+    let lastPlaybackUpdate = 0;
+    const loop = () => {
+      if (audio && !audio.paused && !audio.ended) {
+        const now = performance.now();
+        if (now - lastPlaybackUpdate >= 32) {
+          lastPlaybackUpdate = now;
+          setPlaybackTime(audio.currentTime);
+        }
+        playbackRafRef.current = requestAnimationFrame(loop);
+      } else {
+        stopPlaybackLoop();
+      }
+    };
+
+    const onPlay = () => {
+      stopPlaybackLoop();
+      setPlaybackTime(audio.currentTime);
+      playbackRafRef.current = requestAnimationFrame(loop);
+    };
+
+    const onPause = () => {
+      stopPlaybackLoop();
+      setPlaybackTime(audio.currentTime);
+    };
 
     const onTimeUpdate = () => {
       setPlaybackTime(audio.currentTime);
     };
 
     const onEnded = () => {
+      stopPlaybackLoop();
       setActivePlayingId(null);
       setPlaybackTime(0);
     };
 
+    const onMetadata = () => {
+      if (audio && isFinite(audio.duration) && audio.duration > 0 && activePlayingId) {
+        const accurateSecs = Math.round(audio.duration);
+        if (accurateSecs > 0) {
+          setRecordings((prev) =>
+            prev.map((r) => {
+              if (r.id === activePlayingId && (r.durationSec <= 1 || Math.abs(r.durationSec - accurateSecs) > 1)) {
+                const fixed = { ...r, durationSec: accurateSecs };
+                persistVoiceRecording(fixed);
+                return fixed;
+              }
+              return r;
+            })
+          );
+        }
+      }
+    };
+
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('playing', onPlay);
+    audio.addEventListener('pause', onPause);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
+    audio.addEventListener('loadedmetadata', onMetadata);
+    audio.addEventListener('durationchange', onMetadata);
+
+    if (!audio.paused && !audio.ended && activePlayingId) {
+      onPlay();
+    }
 
     return () => {
+      stopPlaybackLoop();
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('playing', onPlay);
+      audio.removeEventListener('pause', onPause);
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('loadedmetadata', onMetadata);
+      audio.removeEventListener('durationchange', onMetadata);
     };
-  }, []);
+  }, [activePlayingId]);
 
   // Permissions updated listener from Android native bridge
   useEffect(() => {
@@ -184,15 +256,52 @@ export function VoiceRecorderTab() {
     return () => window.removeEventListener('permissions-updated', onPermsUpdated);
   }, []);
 
-  // Update playback speed whenever selected
-  const handleSpeedChange = (speed: number) => {
-    setPlaybackSpeed(speed);
+  // Pause audio playback when tab becomes inactive
+  useEffect(() => {
+    if (!isActive && audioElementRef.current && !audioElementRef.current.paused) {
+      audioElementRef.current.pause();
+      setActivePlayingId(null);
+    }
+  }, [isActive]);
+
+  // Unmount cleanup: release microphone hardware tracks, close audio context, and clear timers
+  useEffect(() => {
+    return () => {
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch (_) {}
+      }
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (idleAnimRef.current) cancelAnimationFrame(idleAnimRef.current);
+      if (playbackRafRef.current) cancelAnimationFrame(playbackRafRef.current);
+    };
+  }, []);
+
+  // Cycle playback speed
+  const handleCycleSpeed = () => {
+    const currentIndex = PLAYBACK_SPEEDS.indexOf(playbackSpeed);
+    const nextIndex = (currentIndex + 1) % PLAYBACK_SPEEDS.length;
+    const nextSpeed = PLAYBACK_SPEEDS[nextIndex];
+    setPlaybackSpeed(nextSpeed);
     if (audioElementRef.current) {
-      audioElementRef.current.playbackRate = speed;
+      audioElementRef.current.playbackRate = nextSpeed;
     }
   };
 
-  // Idle studio oscilloscope graph renderer - continuously animated so the bar is never empty!
+  // Idle studio oscilloscope graph renderer
   const startIdleVisualizer = () => {
     if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     if (idleAnimRef.current) cancelAnimationFrame(idleAnimRef.current);
@@ -203,7 +312,7 @@ export function VoiceRecorderTab() {
 
     let offset = 0;
     const renderIdle = () => {
-      offset += 0.012;
+      offset += 0.02;
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       if (rect.width > 0 && (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr))) {
@@ -220,18 +329,21 @@ export function VoiceRecorderTab() {
       const centerY = height / 2;
       ctx.clearRect(0, 0, width, height);
 
+      const isDark = document.documentElement.classList.contains('dark');
+
       // Subtle center datum line
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.08)';
       ctx.fillRect(0, centerY - 0.5 * dpr, width, 1 * dpr);
 
-      // Resting studio audio wave graph across the bar
-      const numBars = 44;
-      const barWidth = Math.max(3, (width / numBars) - 2.5 * dpr);
+      // Resting studio audio wave bars (no dancing string line)
+      const numBars = 42;
+      const barSpacing = 2.5 * dpr;
+      const barWidth = Math.max(3.5, (width - (numBars - 1) * barSpacing) / numBars);
       for (let i = 0; i < numBars; i++) {
-        const x = i * (barWidth + 2.5 * dpr);
+        const x = i * (barWidth + barSpacing);
         const wave = Math.sin(offset + i * 0.22) * 0.5 + Math.cos(offset * 0.7 + i * 0.15) * 0.5;
-        const halfHeight = Math.max(2 * dpr, (3 + Math.abs(wave) * 6) * dpr);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        const halfHeight = Math.max(3 * dpr, (4 + Math.abs(wave) * 12) * dpr);
+        ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(99, 102, 241, 0.28)';
         if (ctx.roundRect) {
           ctx.beginPath();
           ctx.roundRect(x, centerY - halfHeight, barWidth, halfHeight * 2, [barWidth / 2]);
@@ -240,17 +352,6 @@ export function VoiceRecorderTab() {
           ctx.fillRect(x, centerY - halfHeight, barWidth, halfHeight * 2);
         }
       }
-
-      // Smooth central wave thread
-      ctx.beginPath();
-      for (let i = 0; i < width; i += 4) {
-        const y = centerY + Math.sin(offset + (i / width) * 8) * (4 * dpr);
-        if (i === 0) ctx.moveTo(i, y);
-        else ctx.lineTo(i, y);
-      }
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.lineWidth = 1 * dpr;
-      ctx.stroke();
 
       idleAnimRef.current = requestAnimationFrame(renderIdle);
     };
@@ -273,6 +374,8 @@ export function VoiceRecorderTab() {
     const freqArray = new Uint8Array(bufferLength);
     const timeArray = new Uint8Array(analyser.fftSize);
 
+    let lastDbUpdateTime = 0;
+
     const render = () => {
       animationFrameRef.current = requestAnimationFrame(render);
       analyser.getByteFrequencyData(freqArray);
@@ -291,45 +394,60 @@ export function VoiceRecorderTab() {
       const centerY = height / 2;
       ctx.clearRect(0, 0, width, height);
 
-      // Compute RMS decibel level
-      let sum = 0;
-      for (let i = 0; i < bufferLength; i++) {
-        const normalized = freqArray[i] / 255;
-        sum += normalized * normalized;
-      }
-      const rms = Math.sqrt(sum / bufferLength);
-      const db = Math.max(-60, Math.round(20 * Math.log10(rms || 0.001)));
-      setCurrentDecibels(db);
+      const isDark = document.documentElement.classList.contains('dark');
 
-      // Record peak samples periodically
-      if (Math.random() < 0.25) {
-        livePeaksRef.current.push(Math.max(0.12, Math.min(1.0, Number((rms * 1.8).toFixed(2)))));
+      // Compute peak voice amplitude directly from time-domain waveform
+      let maxAmp = 0;
+      for (let i = 0; i < timeArray.length; i++) {
+        const amp = Math.abs(timeArray[i] - 128) / 128;
+        if (amp > maxAmp) maxAmp = amp;
       }
 
-      // Draw subtle specular horizontal center beam
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      const now = performance.now();
+      // Throttle decibel UI updates to 120ms so it does NOT choke React rendering at 60fps
+      if (now - lastDbUpdateTime >= 120) {
+        lastDbUpdateTime = now;
+        const db = Math.max(-60, Math.round(20 * Math.log10(maxAmp || 0.001)));
+        setCurrentDecibels(db);
+      }
+
+      // Record peak samples uniformly every ~80ms across the entire recording
+      if (now - lastPeakSampleTimeRef.current >= 80) {
+        lastPeakSampleTimeRef.current = now;
+        livePeaksRef.current.push(Math.max(0.12, Math.min(1.0, Number((maxAmp * 1.85).toFixed(2)))));
+      }
+
+      // Draw subtle horizontal center datum
+      ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)';
       ctx.fillRect(0, centerY - 0.5 * dpr, width, 1 * dpr);
 
-      // 1. Render dynamic frequency spectrum bars with EMA smoothing
-      const numBars = 44;
-      const barWidth = Math.max(3, width / numBars - 3 * dpr);
+      // Dynamic frequency spectrum bars: Focused across voice frequencies (80Hz - 4000Hz)
+      const numBars = 42;
+      const barSpacing = 2.5 * dpr;
+      const barWidth = Math.max(3.5, (width - (numBars - 1) * barSpacing) / numBars);
 
       for (let i = 0; i < numBars; i++) {
-        const binIndex = Math.floor((i / numBars) * (bufferLength * 0.85));
+        const binIndex = Math.min(bufferLength - 1, Math.max(1, Math.floor(Math.pow(i / numBars, 1.3) * 45)));
         const rawValue = freqArray[binIndex] || 0;
-        const normalized = rawValue / 255;
-        const targetHalfHeight = Math.max(2.5 * dpr, normalized * height * 0.44);
-        smoothedHeightsRef.current[i] += (targetHalfHeight - (smoothedHeightsRef.current[i] || 0)) * 0.30;
+        const normalized = Math.max(rawValue / 255, maxAmp * 0.35);
+        // Large punchy scaling responding directly to human voice (up to ~90% canvas height)
+        const targetHalfHeight = Math.max(3.5 * dpr, Math.pow(normalized, 1.05) * (height * 0.46));
+        smoothedHeightsRef.current[i] = (smoothedHeightsRef.current[i] || 0) + (targetHalfHeight - (smoothedHeightsRef.current[i] || 0)) * 0.40;
         const halfHeight = smoothedHeightsRef.current[i];
-        const x = i * (barWidth + 3 * dpr);
+        const x = i * (barWidth + barSpacing);
         const y = centerY - halfHeight;
         const fullHeight = halfHeight * 2;
 
-        // Sleek monochrome studio gradient: pure silver-white to slate
         const grad = ctx.createLinearGradient(0, y, 0, y + fullHeight);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.5, '#cbd5e1');
-        grad.addColorStop(1, '#64748b');
+        if (isDark) {
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.5, '#cbd5e1');
+          grad.addColorStop(1, '#818cf8');
+        } else {
+          grad.addColorStop(0, '#4f46e5');
+          grad.addColorStop(0.5, '#6366f1');
+          grad.addColorStop(1, '#a5b4fc');
+        }
 
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -340,24 +458,6 @@ export function VoiceRecorderTab() {
         }
         ctx.fill();
       }
-
-      // 2. Render live voice waveform line over the bars
-      ctx.beginPath();
-      const sliceWidth = width / timeArray.length;
-      let waveX = 0;
-      for (let i = 0; i < timeArray.length; i++) {
-        const v = timeArray[i] / 128.0; // 1.0 is center
-        const waveY = centerY + (v - 1.0) * (height * 0.40);
-        if (i === 0) {
-          ctx.moveTo(waveX, waveY);
-        } else {
-          ctx.lineTo(waveX, waveY);
-        }
-        waveX += sliceWidth;
-      }
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 1.5 * dpr;
-      ctx.stroke();
     };
 
     render();
@@ -371,16 +471,12 @@ export function VoiceRecorderTab() {
       startIdleVisualizer();
     }
     return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-      if (idleAnimRef.current) {
-        cancelAnimationFrame(idleAnimRef.current);
-      }
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (idleAnimRef.current) cancelAnimationFrame(idleAnimRef.current);
     };
   }, [isRecording, isPaused]);
 
-  // Window resize observer for high-DPI canvas
+  // Window resize observer for canvas
   useEffect(() => {
     const handleResize = () => {
       if (isRecording && !isPaused) {
@@ -455,25 +551,76 @@ export function VoiceRecorderTab() {
 
       mediaRecorder.onstop = async () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
+
+        // Calculate accurate recorded duration using active recording seconds
+        let exactRecordedDuration = Math.max(1, recordingSecondsRef.current);
+
+        // Normalize recorded peaks to 36 bars spanning the entire duration
+        let peaks: number[] = [];
+
+        // Direct PCM audio decode for 100% accurate true duration & real audio waveform
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            const decodeCtx = new AudioCtx();
+            const arrayBuf = await audioBlob.arrayBuffer();
+            const audioBuffer = await decodeCtx.decodeAudioData(arrayBuf);
+            if (audioBuffer && isFinite(audioBuffer.duration) && audioBuffer.duration > 0) {
+              exactRecordedDuration = Math.max(1, Math.round(audioBuffer.duration));
+              const channel = audioBuffer.getChannelData(0);
+              const totalBars = 36;
+              const step = Math.floor(channel.length / totalBars);
+              if (step > 0) {
+                for (let b = 0; b < totalBars; b++) {
+                  let peak = 0;
+                  const start = b * step;
+                  const end = Math.min(channel.length, (b + 1) * step);
+                  for (let s = start; s < end; s += Math.max(1, Math.floor((end - start) / 32))) {
+                    const sample = Math.abs(channel[s]);
+                    if (sample > peak) peak = sample;
+                  }
+                  peaks.push(Math.max(0.12, Math.min(1.0, Number((peak * 1.8).toFixed(2)))));
+                }
+              }
+            }
+            try { decodeCtx.close(); } catch {}
+          }
+        } catch (e) {
+          console.debug('PCM decode fallback:', e);
+        }
+
+        // Fallback to sampled live peaks if PCM decode unavailable
+        if (peaks.length === 0) {
+          const rawPeaks = livePeaksRef.current;
+          if (rawPeaks.length === 0) {
+            peaks = generatePseudoPeaks(recordings.length + 1);
+          } else if (rawPeaks.length < 36) {
+            for (let i = 0; i < 36; i++) {
+              const rawIdx = (i / 35) * (rawPeaks.length - 1);
+              const low = Math.floor(rawIdx);
+              const high = Math.min(rawPeaks.length - 1, Math.ceil(rawIdx));
+              const frac = rawIdx - low;
+              const val = rawPeaks[low] * (1 - frac) + rawPeaks[high] * frac;
+              peaks.push(Math.max(0.12, Math.min(1.0, Number(val.toFixed(2)))));
+            }
+          } else {
+            const bucketSize = rawPeaks.length / 36;
+            for (let i = 0; i < 36; i++) {
+              const startIdx = Math.floor(i * bucketSize);
+              const endIdx = Math.min(rawPeaks.length, Math.floor((i + 1) * bucketSize));
+              let maxVal = 0.12;
+              for (let j = startIdx; j < endIdx; j++) {
+                if (rawPeaks[j] > maxVal) maxVal = rawPeaks[j];
+              }
+              peaks.push(Math.max(0.12, Math.min(1.0, Number(maxVal.toFixed(2)))));
+            }
+          }
+        }
+
         const reader = new FileReader();
         reader.readAsDataURL(audioBlob);
         reader.onloadend = () => {
           const base64Audio = reader.result as string;
-
-          // Normalize recorded peaks to 36 bars
-          let peaks = livePeaksRef.current;
-          if (peaks.length < 36) {
-            peaks = generatePseudoPeaks(recordings.length + 1);
-          } else {
-            const step = peaks.length / 36;
-            const resampled: number[] = [];
-            for (let i = 0; i < 36; i++) {
-              const idx = Math.min(peaks.length - 1, Math.floor(i * step));
-              resampled.push(peaks[idx]);
-            }
-            peaks = resampled;
-          }
-
           const defaultLabel =
             RECORDING_CATEGORIES[selectedCategory]?.label || 'Voice Note';
           const newRecording: SavedRecording = {
@@ -485,7 +632,7 @@ export function VoiceRecorderTab() {
               hour: '2-digit',
               minute: '2-digit',
             }),
-            durationSec: recordingSeconds || 1,
+            durationSec: exactRecordedDuration,
             dataUrl: base64Audio,
             mimeType: mimeType,
             sizeBytes: audioBlob.size,
@@ -494,6 +641,7 @@ export function VoiceRecorderTab() {
             peaks,
           };
 
+          persistVoiceRecording(newRecording);
           setRecordings((prev) => [newRecording, ...prev]);
           setSaveSuccessNotice(
             `Saved "${newRecording.name}".`
@@ -512,9 +660,13 @@ export function VoiceRecorderTab() {
       setIsRecording(true);
       setIsPaused(false);
       setRecordingSeconds(0);
+      recordingSecondsRef.current = 0;
+      recordingStartTimeRef.current = Date.now();
+      lastPeakSampleTimeRef.current = 0;
 
       timerIntervalRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
       }, 1000);
 
       startVisualizer();
@@ -530,7 +682,10 @@ export function VoiceRecorderTab() {
     if (mediaRecorderRef.current && isRecording && !isPaused) {
       mediaRecorderRef.current.pause();
       setIsPaused(true);
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     }
   };
@@ -540,7 +695,8 @@ export function VoiceRecorderTab() {
       mediaRecorderRef.current.resume();
       setIsPaused(false);
       timerIntervalRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
       }, 1000);
       startVisualizer();
     }
@@ -551,7 +707,10 @@ export function VoiceRecorderTab() {
       mediaRecorderRef.current.stop();
       setIsRecording(false);
       setIsPaused(false);
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     }
   };
@@ -559,11 +718,15 @@ export function VoiceRecorderTab() {
   const cancelRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
       audioChunksRef.current = [];
+      recordingSecondsRef.current = 0;
       mediaRecorderRef.current.stop();
       setIsRecording(false);
       setIsPaused(false);
       setRecordingSeconds(0);
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     }
   };
@@ -590,7 +753,13 @@ export function VoiceRecorderTab() {
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
     const clickX = Math.max(0, Math.min(rect.width, clientX - rect.left));
     const ratio = clickX / rect.width;
-    const targetSeconds = ratio * (rec.durationSec || 1);
+    const liveAudioDur = (activePlayingId === rec.id && audioElementRef.current && isFinite(audioElementRef.current.duration) && audioElementRef.current.duration > 0)
+      ? audioElementRef.current.duration
+      : null;
+    const effectiveDuration = (liveAudioDur && liveAudioDur > 1)
+      ? liveAudioDur
+      : (rec.durationSec && rec.durationSec > 1 ? rec.durationSec : (liveAudioDur || rec.durationSec || 1));
+    const targetSeconds = ratio * effectiveDuration;
 
     if (activePlayingId === rec.id && audioElementRef.current) {
       audioElementRef.current.currentTime = targetSeconds;
@@ -612,28 +781,61 @@ export function VoiceRecorderTab() {
       audioElementRef.current.pause();
       setActivePlayingId(null);
     }
+    removeVoiceRecording(id);
     setRecordings((prev) => prev.filter((r) => r.id !== id));
   };
 
   const toggleFavorite = (id: string) => {
     setRecordings((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, isFavorite: !r.isFavorite } : r))
+      prev.map((r) => {
+        if (r.id === id) {
+          const updated = { ...r, isFavorite: !r.isFavorite };
+          persistVoiceRecording(updated);
+          return updated;
+        }
+        return r;
+      })
     );
   };
 
   const saveRename = (id: string) => {
     if (!editingName.trim()) return;
     setRecordings((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, name: editingName.trim() } : r))
+      prev.map((r) => {
+        if (r.id === id) {
+          const updated = { ...r, name: editingName.trim() };
+          persistVoiceRecording(updated);
+          return updated;
+        }
+        return r;
+      })
     );
     setEditingId(null);
+  };
+
+  // Helper to reliably convert dataURL to Blob without fetch() memory constraints
+  const dataUrlToBlob = (dataUrl: string): Blob => {
+    const parts = dataUrl.split(',');
+    const mime = parts[0].match(/:(.*?);/)?.[1] || 'audio/webm';
+    const byteString = atob(parts[1]);
+    const ab = new ArrayBuffer(byteString.length);
+    const ia = new Uint8Array(ab);
+    for (let i = 0; i < byteString.length; i++) {
+      ia[i] = byteString.charCodeAt(i);
+    }
+    return new Blob([ab], { type: mime });
   };
 
   // Direct export to Phone Public Storage in Documents/nTools/Recordings/
   const downloadToPhoneStorage = async (rec: SavedRecording) => {
     try {
-      const response = await fetch(rec.dataUrl);
-      const blob = await response.blob();
+      let blob: Blob;
+      try {
+        blob = dataUrlToBlob(rec.dataUrl);
+      } catch (_) {
+        const response = await fetch(rec.dataUrl);
+        blob = await response.blob();
+      }
       const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm';
       const cleanFileName = `${rec.name.replace(/\s+/g, '_')}.${ext}`;
 
@@ -651,10 +853,15 @@ export function VoiceRecorderTab() {
 
   const shareRecording = async (rec: SavedRecording) => {
     try {
-      if (Capacitor.isNativePlatform()) {
+      let blob: Blob;
+      try {
+        blob = dataUrlToBlob(rec.dataUrl);
+      } catch (_) {
         const response = await fetch(rec.dataUrl);
-        const blob = await response.blob();
-        const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm';
+        blob = await response.blob();
+      }
+      const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm';
+      if (Capacitor.isNativePlatform()) {
         await saveAndDownloadFile(
           blob,
           `${rec.name.replace(/\s+/g, '_')}.${ext}`,
@@ -704,21 +911,30 @@ export function VoiceRecorderTab() {
   }, [recordings, filterCategory, filterFavorites, searchQuery]);
 
   return (
-    <div className="space-y-5 max-w-4xl mx-auto pb-24">
+    <div className="space-y-4 max-w-4xl mx-auto pb-36 select-none animate-fade-in">
       {/* Hidden audio element for playback */}
       <audio ref={audioElementRef} className="hidden" />
 
-      {/* Header */}
+      {/* Header Bar */}
       <div className="p-4 sm:p-5 rounded-3xl liquid-glass liquid-specular shadow-sm flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-white/10 dark:bg-white/10 text-slate-800 dark:text-slate-100 flex items-center justify-center shrink-0 shadow-sm border border-white/15">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl liquid-glass-accent text-white flex items-center justify-center shrink-0 shadow-md">
             <Mic className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight">
               Voice Recorder
             </h2>
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium">
+              48 kHz Audio • 100% Offline • Local Storage
+            </p>
           </div>
+        </div>
+
+        <div className="text-right">
+          <span className="px-3 py-1 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold">
+            {recordings.length} {recordings.length === 1 ? 'Recording' : 'Recordings'}
+          </span>
         </div>
       </div>
 
@@ -759,180 +975,208 @@ export function VoiceRecorderTab() {
       {saveSuccessNotice && (
         <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2.5 text-emerald-600 dark:text-emerald-300 text-xs">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
             <span className="font-semibold">{saveSuccessNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setSaveSuccessNotice(null)}
-            className="p-1 hover:text-emerald-700"
+            className="p-1 hover:text-emerald-700 text-slate-400"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Studio Minimalist Voice Recording Console */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-[#0d0f14] dark:bg-[#090a0e] border border-white/10 shadow-2xl flex flex-col items-center justify-center text-center space-y-6 select-none">
-        {/* Status Pill */}
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 shadow-sm">
-            {isRecording ? (
-              isPaused ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-slate-400" />
-                  <span className="text-slate-300 font-mono font-bold tracking-wider uppercase text-[11px]">PAUSED</span>
-                </>
-              ) : (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-white" />
-                  <span className="text-white font-mono font-bold tracking-widest uppercase text-[11px]">RECORDING</span>
-                </>
-              )
+      {/* Category Segmented Selector */}
+      <div className="flex flex-wrap items-center justify-center gap-1.5 p-1.5 px-3 rounded-2xl liquid-glass-dock border border-black/5 dark:border-white/10 max-w-sm mx-auto shadow-sm">
+        {(Object.keys(RECORDING_CATEGORIES) as RecordingCategory[]).map((cat) => {
+          const info = RECORDING_CATEGORIES[cat];
+          const isSelected = selectedCategory === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              disabled={isRecording}
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all active:scale-95 flex items-center gap-1 cursor-pointer shrink-0 ${
+                isSelected
+                  ? 'liquid-glass-accent shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-white'
+              } ${isRecording ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSelected ? 'bg-white' : info.dot}`} />
+              <span>{info.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Studio Voice Recording Console */}
+      <div className="p-6 sm:p-7 rounded-3xl liquid-glass-card liquid-specular border border-black/10 dark:border-white/10 shadow-lg flex flex-col items-center justify-center text-center space-y-4 select-none relative overflow-hidden">
+        {/* Status Pill Badge */}
+        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-black/5 dark:bg-white/10 border border-black/5 dark:border-white/10 text-xs font-semibold shadow-sm">
+          {isRecording ? (
+            isPaused ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                <span className="text-amber-600 dark:text-amber-400 font-mono font-bold tracking-wider uppercase text-[11px]">
+                  PAUSED
+                </span>
+              </>
             ) : (
               <>
-                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                <span className="text-slate-400 text-[11px] font-medium">Ready • Studio 48kHz</span>
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                <span className="text-rose-600 dark:text-rose-400 font-mono font-bold tracking-widest uppercase text-[11px]">
+                  RECORDING {currentDecibels > -60 ? `• ${currentDecibels} dB` : ''}
+                </span>
               </>
-            )}
-          </div>
-
-          <div>
-            <span className="text-5xl sm:text-6xl font-black font-mono tracking-tight text-white drop-shadow-sm">
-              {formatSecs(recordingSeconds)}
-            </span>
-          </div>
+            )
+          ) : (
+            <>
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className="text-slate-600 dark:text-slate-400 text-[11px] font-medium">
+                Ready • 48 kHz
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Studio Live Voice Oscilloscope & Frequency Spectrum Graph */}
-        <div className="w-full max-w-lg h-24 bg-black/60 rounded-2xl border border-white/10 flex items-center justify-center overflow-hidden p-2 relative shadow-inner">
-          <canvas
-            ref={canvasRef}
-            className="w-full h-full block"
-          />
+        {/* Digital Stopwatch Timer */}
+        <div>
+          <span className="text-5xl sm:text-6xl font-black font-mono tracking-tight tabular-nums text-slate-900 dark:text-white drop-shadow-sm block">
+            {formatSecs(recordingSeconds)}
+          </span>
         </div>
 
-        {/* Recording Controls */}
-        <div className="flex items-center justify-center pt-1">
+        {/* Studio Live Oscilloscope Visualizer */}
+        <div className="w-full max-w-lg h-24 rounded-2xl bg-black/5 dark:bg-black/40 border border-black/5 dark:border-white/10 flex items-center justify-center overflow-hidden p-2 relative shadow-inner">
+          <canvas ref={canvasRef} className="w-full h-full block" />
+        </div>
+
+        {/* Symmetrical Studio Recording Deck */}
+        <div className="pt-2 w-full max-w-xs mx-auto">
           {!isRecording ? (
-            <div className="flex items-center justify-center">
+            <div className="flex flex-col items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={startRecording}
-                className="px-8 py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/20 text-white flex items-center gap-3 shadow-xl active:scale-95 transition-all cursor-pointer group"
+                className="w-20 h-20 rounded-full bg-gradient-to-tr from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white flex items-center justify-center shadow-xl shadow-rose-500/35 active:scale-95 transition-all cursor-pointer ring-8 ring-rose-500/15 group"
                 title="Start Recording"
               >
-                <Mic className="w-5 h-5 text-white group-hover:scale-110 transition-transform" />
-                <span className="text-sm font-black tracking-wider uppercase">Start Recording</span>
+                <Mic className="w-8 h-8 text-white group-hover:scale-110 transition-transform" />
               </button>
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Tap to Record
+              </span>
             </div>
           ) : (
-            <div className="flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
-              {/* Cancel / Discard */}
-              <button
-                type="button"
-                onClick={cancelRecording}
-                className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-bold text-xs flex items-center gap-2 active:scale-95 transition cursor-pointer shadow-sm"
-                title="Discard Recording"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Discard</span>
-              </button>
+            <div className="flex items-center justify-around w-full">
+              {/* Discard Button */}
+              <div className="flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={cancelRecording}
+                  className="w-16 h-16 rounded-full liquid-glass-btn text-rose-500 hover:bg-rose-500/15 border border-rose-500/30 flex items-center justify-center active:scale-90 transition cursor-pointer shadow-sm"
+                  title="Discard Recording"
+                >
+                  <Trash2 className="w-6 h-6" />
+                </button>
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  Discard
+                </span>
+              </div>
 
-              {/* Pause / Resume */}
-              <button
-                type="button"
-                onClick={isPaused ? resumeRecording : pauseRecording}
-                className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-xs flex items-center gap-2 active:scale-95 transition cursor-pointer shadow-md"
-                title={isPaused ? 'Resume' : 'Pause'}
-              >
-                {isPaused ? (
-                  <>
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                    <span>Resume</span>
-                  </>
-                ) : (
-                  <>
-                    <Pause className="w-4 h-4" />
-                    <span>Pause</span>
-                  </>
-                )}
-              </button>
+              {/* Pause / Resume Button */}
+              <div className="flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={isPaused ? resumeRecording : pauseRecording}
+                  className={`w-20 h-20 rounded-full flex items-center justify-center active:scale-90 transition cursor-pointer shadow-xl ${
+                    isPaused
+                      ? 'bg-gradient-to-tr from-rose-600 to-rose-500 text-white shadow-rose-500/35 ring-4 ring-rose-500/20'
+                      : 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/35 ring-4 ring-amber-500/20'
+                  }`}
+                  title={isPaused ? 'Resume Recording' : 'Pause Recording'}
+                >
+                  {isPaused ? (
+                    <Play className="w-8 h-8 fill-current ml-1 text-white" />
+                  ) : (
+                    <Pause className="w-8 h-8 fill-current text-white" />
+                  )}
+                </button>
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  {isPaused ? 'Resume' : 'Pause'}
+                </span>
+              </div>
 
-              {/* Stop & Save */}
-              <button
-                type="button"
-                onClick={stopRecording}
-                className="px-6 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs flex items-center gap-2 active:scale-95 transition shadow-lg cursor-pointer"
-                title="Finish & Save"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                <span>Finish &amp; Save</span>
-              </button>
+              {/* Save Button */}
+              <div className="flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={stopRecording}
+                  className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white flex items-center justify-center active:scale-90 transition shadow-xl shadow-emerald-500/35 ring-4 ring-emerald-500/20 cursor-pointer"
+                  title="Finish & Save Recording"
+                >
+                  <Check className="w-7 h-7 stroke-[3] text-white" />
+                </button>
+                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  Save
+                </span>
+              </div>
             </div>
           )}
         </div>
       </div>
 
       {/* Saved Recordings Suite */}
-      <div className="space-y-3.5">
-        {/* Filter, Search & Speed Bar */}
-        <div className="p-3 sm:p-4 rounded-2xl liquid-glass liquid-specular shadow-sm space-y-3">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-            {/* Search Input */}
-            <div className="relative flex-1">
+      <div className="space-y-3">
+        {/* Search & Filter Header Bar */}
+        <div className="p-4 rounded-3xl liquid-glass liquid-specular shadow-sm space-y-3">
+          {/* Row 1: Search & Speed Cycle Button */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search recordings..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 rounded-xl liquid-glass-input text-xs font-semibold outline-none"
+                className="w-full pl-9 pr-8 py-2 rounded-xl liquid-glass-input text-xs font-semibold outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-white"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Playback Speed Pill */}
-            <div className="flex items-center gap-1 self-end sm:self-auto shrink-0">
-              <span className="text-[11px] font-bold text-slate-400 mr-1 flex items-center gap-1">
-                <Volume2 className="w-3 h-3" /> Speed:
-              </span>
-              {PLAYBACK_SPEEDS.map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => handleSpeedChange(spd)}
-                  className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold transition active:scale-95 ${
-                    playbackSpeed === spd
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
-                      : 'liquid-glass-btn text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={handleCycleSpeed}
+              className="px-2.5 py-2 rounded-xl liquid-glass-btn text-xs font-bold flex items-center gap-1 shrink-0 text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white active:scale-95 transition"
+              title="Click to cycle playback speed"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>{playbackSpeed}x</span>
+            </button>
           </div>
 
-          {/* Category Filter Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+          {/* Row 2: Category Filter Chips (Wrapped cleanly, no horizontal scroll) */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <button
               type="button"
               onClick={() => {
                 setFilterCategory('all');
                 setFilterFavorites(false);
               }}
-              className={`px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition active:scale-95 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
                 filterCategory === 'all' && !filterFavorites
-                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
+                  ? 'liquid-glass-accent shadow-sm'
                   : 'liquid-glass-btn text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -942,14 +1186,14 @@ export function VoiceRecorderTab() {
             <button
               type="button"
               onClick={() => setFilterFavorites((prev) => !prev)}
-              className={`px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 flex items-center gap-1.5 ${
                 filterFavorites
                   ? 'bg-amber-500 text-white shadow-sm'
                   : 'liquid-glass-btn text-slate-600 dark:text-slate-300'
               }`}
             >
-              <Star className="w-3 h-3 fill-current" />
-              Starred
+              <Star className={`w-3.5 h-3.5 ${filterFavorites ? 'fill-current' : ''}`} />
+              <span>Starred ({recordings.filter((r) => r.isFavorite).length})</span>
             </button>
 
             {(Object.keys(RECORDING_CATEGORIES) as RecordingCategory[]).map((cat) => {
@@ -964,14 +1208,14 @@ export function VoiceRecorderTab() {
                     setFilterCategory(cat);
                     setFilterFavorites(false);
                   }}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 flex items-center gap-1.5 ${
                     isActive
-                      ? `${info.badge} border shadow-sm`
+                      ? 'liquid-glass-accent shadow-sm'
                       : 'liquid-glass-btn text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${info.dot}`} />
-                  {info.label} ({count})
+                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-white' : info.dot}`} />
+                  <span>{info.label} ({count})</span>
                 </button>
               );
             })}
@@ -981,14 +1225,14 @@ export function VoiceRecorderTab() {
         {/* Empty State */}
         {filteredRecordings.length === 0 ? (
           <div className="p-8 rounded-3xl liquid-glass-card liquid-specular text-center space-y-2">
-            <AudioWaveform className="w-9 h-9 text-slate-400 mx-auto opacity-40" />
+            <AudioWaveform className="w-10 h-10 text-slate-400 mx-auto opacity-40" />
             <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
               No voice recordings found
             </p>
             <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
               {recordings.length === 0
-                ? 'Tap the microphone button above to start recording.'
-                : 'Try clearing your search or filter to view all recordings.'}
+                ? 'Tap the microphone button above to start your first recording.'
+                : 'Try clearing your search or category filter to view all recordings.'}
             </p>
           </div>
         ) : (
@@ -996,30 +1240,61 @@ export function VoiceRecorderTab() {
             {filteredRecordings.map((rec) => {
               const isPlaying = activePlayingId === rec.id;
               const catInfo = RECORDING_CATEGORIES[rec.category] || RECORDING_CATEGORIES.note;
+              const liveAudioDur = (isPlaying && audioElementRef.current && isFinite(audioElementRef.current.duration) && audioElementRef.current.duration > 0)
+                ? audioElementRef.current.duration
+                : null;
+              const effectiveDuration = (liveAudioDur && liveAudioDur > 1)
+                ? liveAudioDur
+                : (rec.durationSec && rec.durationSec > 1 ? rec.durationSec : (liveAudioDur || rec.durationSec || 1));
               const progressPercent = isPlaying
-                ? Math.min(100, (playbackTime / (rec.durationSec || 1)) * 100)
+                ? Math.min(100, Math.max(0, (playbackTime / effectiveDuration) * 100))
                 : 0;
 
               return (
                 <div
                   key={rec.id}
-                  className={`p-4 sm:p-5 rounded-2xl liquid-glass-card liquid-specular border transition-all duration-200 shadow-sm ${
+                  className={`p-4 sm:p-5 rounded-3xl liquid-glass-card liquid-specular border transition-all duration-200 shadow-sm space-y-3.5 ${
                     isPlaying
-                      ? 'border-slate-500 dark:border-slate-400 shadow-sm'
-                      : 'border-black/5 dark:border-white/10'
+                      ? 'ring-2 ring-indigo-500 border-indigo-500/50 bg-indigo-500/[0.04] dark:bg-indigo-500/[0.08] shadow-md'
+                      : 'border-black/10 dark:border-white/10 hover:border-black/20 dark:hover:border-white/20'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    {/* Play/Pause Button */}
+                  {/* Row 1: Category badge + Timestamp on Left, Star on Right */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${catInfo.badge}`}>
+                        {catInfo.label}
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {rec.timestamp}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleFavorite(rec.id)}
+                      className={`p-1.5 rounded-xl transition active:scale-95 ${
+                        rec.isFavorite
+                          ? 'text-amber-500 fill-current bg-amber-500/10'
+                          : 'text-slate-400 hover:text-amber-500 hover:bg-black/5 dark:hover:bg-white/10'
+                      }`}
+                      title={rec.isFavorite ? 'Unstar Recording' : 'Star Recording'}
+                    >
+                      <Star className={`w-4 h-4 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                    </button>
+                  </div>
+
+                  {/* Row 2: Play/Pause button + Title & Duration/Size info */}
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => playRecording(rec)}
-                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm transition active:scale-95 cursor-pointer border ${
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-md transition active:scale-90 cursor-pointer ${
                         isPlaying
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent shadow-sm'
-                          : 'liquid-glass-btn text-slate-800 dark:text-slate-200 border-black/10 dark:border-white/10'
+                          ? 'liquid-glass-accent text-white shadow-indigo-500/30 ring-2 ring-indigo-500/40'
+                          : 'bg-black/5 dark:bg-white/10 text-slate-800 dark:text-slate-200 hover:bg-black/10 dark:hover:bg-white/15 border border-black/10 dark:border-white/10'
                       }`}
-                      title={isPlaying ? 'Pause' : 'Play'}
+                      title={isPlaying ? 'Pause Playback' : 'Play Audio'}
                     >
                       {isPlaying ? (
                         <Pause className="w-5 h-5 fill-current" />
@@ -1028,7 +1303,6 @@ export function VoiceRecorderTab() {
                       )}
                     </button>
 
-                    {/* Title & Metadata */}
                     <div className="min-w-0 flex-1">
                       {editingId === rec.id ? (
                         <div className="flex items-center gap-1.5">
@@ -1057,142 +1331,134 @@ export function VoiceRecorderTab() {
                         </div>
                       ) : (
                         <div className="flex items-center gap-2">
-                          <h4 className="text-sm font-black text-slate-900 dark:text-slate-100 truncate">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                             {rec.name}
                           </h4>
-                          {isPlaying && (
-                            <div className="flex items-end gap-0.5 h-3 px-1 py-0.5 rounded-md bg-slate-900/10 dark:bg-white/10 border border-slate-900/20 dark:border-white/20 shrink-0">
-                              <div className="w-0.5 bg-slate-900 dark:bg-white rounded-full animate-soundbar-1" />
-                              <div className="w-0.5 bg-slate-900 dark:bg-white rounded-full animate-soundbar-2" />
-                              <div className="w-0.5 bg-slate-900 dark:bg-white rounded-full animate-soundbar-3" />
-                              <div className="w-0.5 bg-slate-900 dark:bg-white rounded-full animate-soundbar-4" />
-                            </div>
-                          )}
                           <button
                             type="button"
                             onClick={() => {
                               setEditingId(rec.id);
                               setEditingName(rec.name);
                             }}
-                            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
                             title="Rename"
                           >
-                            <Edit2 className="w-3 h-3" />
-                          </button>
-
-                          {/* Star */}
-                          <button
-                            type="button"
-                            onClick={() => toggleFavorite(rec.id)}
-                            className={`transition ${
-                              rec.isFavorite
-                                ? 'text-amber-500 fill-current'
-                                : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
-                            }`}
-                            title="Star Recording"
-                          >
-                            <Star className={`w-3.5 h-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                            <Edit2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       )}
 
-                      <div className="flex items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-1 flex-wrap">
-                        {/* Category tag pill */}
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${catInfo.badge}`}
-                        >
-                          {catInfo.label}
-                        </span>
-                        <span>•</span>
-                        <span>{formatSecs(rec.durationSec)}</span>
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                        <span className="font-mono">{formatSecs(Math.round(effectiveDuration))}</span>
                         <span>•</span>
                         <span>{formatSize(rec.sizeBytes)}</span>
-                        <span>•</span>
-                        <span>{rec.timestamp}</span>
+                        {isPlaying && (
+                          <span className="text-indigo-600 dark:text-indigo-400 font-bold ml-1 flex items-center gap-1">
+                            <Volume2 className="w-3 h-3 animate-pulse" /> Playing ({playbackSpeed}x)
+                          </span>
+                        )}
                       </div>
-                    </div>
-
-                    {/* Action buttons */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => shareRecording(rec)}
-                        className="p-2 rounded-xl liquid-glass-btn text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:scale-95 transition cursor-pointer"
-                        title="Share Audio"
-                      >
-                        <Share2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => downloadToPhoneStorage(rec)}
-                        className="p-2 rounded-xl liquid-glass-btn text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:scale-95 transition cursor-pointer"
-                        title="Save to Phone (Documents/nTools/Recordings)"
-                      >
-                        <Download className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteRecording(rec.id)}
-                        className="p-2 rounded-xl liquid-glass-btn text-slate-400 hover:text-slate-900 dark:hover:text-white active:scale-95 transition cursor-pointer"
-                        title="Delete Recording"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
                     </div>
                   </div>
 
-                  {/* Interactive Waveform Scrubbing Bar */}
-                  <div className="mt-3.5 pt-2 border-t border-black/5 dark:border-white/5">
+                  {/* Row 3: Interactive Waveform Scrubber */}
+                  <div className="pt-0.5">
                     <div
                       onClick={(e) => handleWaveformSeek(e, rec)}
                       onTouchStart={(e) => handleWaveformSeek(e, rec)}
-                      className="w-full h-9 bg-black/5 dark:bg-black/30 rounded-xl px-2 flex items-center gap-1 cursor-pointer select-none relative group overflow-hidden"
+                      className="w-full h-11 bg-black/5 dark:bg-black/40 rounded-xl px-2.5 py-1.5 flex items-center cursor-pointer select-none relative group overflow-hidden border border-black/5 dark:border-white/5"
                       title="Click or drag to seek in audio"
                     >
-                      {/* Playback progress backdrop fill */}
-                      <div
-                        className="absolute left-0 top-0 bottom-0 bg-slate-900/10 dark:bg-white/10 pointer-events-none transition-[width] duration-75"
-                        style={{ width: `${progressPercent}%` }}
-                      />
-
-                      {/* Visual Waveform Peak Bars */}
-                      {(rec.peaks || []).map((heightNorm, barIdx) => {
-                        const barPercent = ((barIdx + 1) / (rec.peaks.length || 36)) * 100;
-                        const isBarActive = isPlaying && barPercent <= progressPercent;
-
-                        return (
-                          <div
-                            key={barIdx}
-                            className="flex-1 flex items-center justify-center h-full pointer-events-none"
-                          >
-                            <div
-                              className={`w-full rounded-full transition-colors duration-100 ${
-                                isBarActive
-                                  ? 'bg-slate-900 dark:bg-white'
-                                  : 'bg-slate-300 dark:bg-slate-600 group-hover:bg-slate-400'
-                              }`}
-                              style={{
-                                height: `${Math.max(12, Math.round(heightNorm * 26))}px`,
-                              }}
-                            />
-                          </div>
-                        );
-                      })}
-
-                      {/* Scrub Head Pin */}
-                      {isPlaying && (
+                      <div className="relative w-full h-full flex items-center">
+                        {/* Playback progress backdrop fill */}
                         <div
-                          className="absolute top-1 bottom-1 w-1 bg-slate-900 dark:bg-white rounded-full shadow-sm pointer-events-none"
-                          style={{ left: `${progressPercent}%` }}
+                          className="absolute left-0 top-0 bottom-0 bg-indigo-500/20 dark:bg-indigo-500/30 rounded-lg pointer-events-none"
+                          style={{
+                            width: `${progressPercent}%`,
+                            transition: isPlaying ? 'none' : 'width 0.15s ease-out',
+                          }}
                         />
-                      )}
+
+                        {/* Visual Waveform Peak Bars */}
+                        <div className="absolute inset-0 flex items-center gap-1 pointer-events-none">
+                          {(rec.peaks || []).map((heightNorm, barIdx) => {
+                            const totalBars = rec.peaks?.length || 36;
+                            const barPercent = (barIdx / Math.max(1, totalBars - 1)) * 100;
+                            const isBarActive = isPlaying && barPercent <= progressPercent;
+
+                            return (
+                              <div
+                                key={barIdx}
+                                className="flex-1 flex items-center justify-center h-full"
+                              >
+                                <div
+                                  className={`w-full rounded-full ${isPlaying ? '' : 'transition-colors duration-150'} ${
+                                    isBarActive
+                                      ? 'bg-indigo-600 dark:bg-indigo-400'
+                                      : 'bg-slate-300 dark:bg-slate-700 group-hover:bg-slate-400'
+                                  }`}
+                                  style={{
+                                    height: `${Math.max(6, Math.round(heightNorm * 26))}px`,
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Scrub Head Pin */}
+                        {isPlaying && (
+                          <div
+                            className="absolute top-0 bottom-0 w-1.5 bg-indigo-600 dark:bg-indigo-300 rounded-full shadow-md pointer-events-none z-10 -translate-x-1/2"
+                            style={{ left: `${progressPercent}%` }}
+                          />
+                        )}
+                      </div>
                     </div>
 
                     {/* Progress Timestamps */}
-                    <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 mt-1 px-1">
+                    <div className="flex items-center justify-between text-[10.5px] font-mono font-bold text-slate-400 mt-1 px-1">
                       <span>{isPlaying ? formatSecs(playbackTime) : '00:00'}</span>
-                      <span>{formatSecs(rec.durationSec)}</span>
+                      <span>{formatSecs(Math.round(effectiveDuration))}</span>
                     </div>
+                  </div>
+
+                  {/* Row 4: Dedicated Footer Actions with Text Labels */}
+                  <div className="pt-1 border-t border-black/5 dark:border-white/5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {/* Export to Phone Public Storage */}
+                      <button
+                        type="button"
+                        onClick={() => downloadToPhoneStorage(rec)}
+                        className="px-3 py-1.5 rounded-xl liquid-glass-btn text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
+                        title="Save audio file to phone storage (Documents/nTools/Recordings)"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export</span>
+                      </button>
+
+                      {/* Share Audio */}
+                      <button
+                        type="button"
+                        onClick={() => shareRecording(rec)}
+                        className="px-3 py-1.5 rounded-xl liquid-glass-btn text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
+                        title="Share audio recording"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+
+                    {/* Delete Recording */}
+                    <button
+                      type="button"
+                      onClick={() => deleteRecording(rec.id)}
+                      className="px-2.5 py-1.5 rounded-xl text-rose-500 hover:bg-rose-500/10 active:scale-95 transition cursor-pointer flex items-center gap-1 text-xs font-bold"
+                      title="Delete recording"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
                   </div>
                 </div>
               );
@@ -1203,4 +1469,3 @@ export function VoiceRecorderTab() {
     </div>
   );
 }
-

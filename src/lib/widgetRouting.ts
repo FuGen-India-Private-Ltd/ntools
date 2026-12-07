@@ -10,7 +10,6 @@ export type AppModule =
   | 'calendar'
   | 'widgets'
   | 'recorder'
-  | 'compass'
   | 'settings';
 
 export interface ParsedRoute {
@@ -35,7 +34,6 @@ export const VALID_APP_MODULES: AppModule[] = [
   'calendar',
   'widgets',
   'recorder',
-  'compass',
   'settings',
 ];
 

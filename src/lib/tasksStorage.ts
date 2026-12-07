@@ -2,6 +2,7 @@
 // Integrated with Calendar and Android Home Screen Widgets
 
 import { syncTasksToNative } from './widgetSyncBridge';
+import { toLocalISODate } from './calendarStorage';
 
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskCategory = 'study' | 'kannada' | 'work' | 'personal';
@@ -70,8 +71,11 @@ export function saveStoredTasks(tasks: TaskItem[]) {
 
 export function getDueDateBadge(dueDate?: string): { text: string; color: string } | null {
   if (!dueDate) return null;
-  const todayStr = new Date().toISOString().split('T')[0];
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+  const today = new Date();
+  const todayStr = toLocalISODate(today);
+  const tomorrowDate = new Date(today);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrow = toLocalISODate(tomorrowDate);
 
   if (dueDate === todayStr) {
     return { text: 'Due Today', color: 'text-slate-900 dark:text-slate-100 bg-black/10 dark:bg-white/15 border-black/20 dark:border-white/20 font-bold' };

@@ -24,12 +24,17 @@ public class PomodoroWidget extends AppWidgetProvider {
         super.onReceive(context, intent);
 
         String action = intent.getAction();
-        if (ACTION_POMO_START.equals(action)) {
-            handleStart(context);
-        } else if (ACTION_POMO_PAUSE.equals(action)) {
-            handlePause(context);
-        } else if (ACTION_POMO_RESET.equals(action)) {
-            handleReset(context);
+        if (ACTION_POMO_START.equals(action) || ACTION_POMO_PAUSE.equals(action) || ACTION_POMO_RESET.equals(action)) {
+            if (!WidgetSecurityHelper.isIntentAuthorized(context, intent)) {
+                return;
+            }
+            if (ACTION_POMO_START.equals(action)) {
+                handleStart(context);
+            } else if (ACTION_POMO_PAUSE.equals(action)) {
+                handlePause(context);
+            } else if (ACTION_POMO_RESET.equals(action)) {
+                handleReset(context);
+            }
         }
     }
 
@@ -110,18 +115,21 @@ public class PomodoroWidget extends AppWidgetProvider {
             // Bind Start Button
             Intent startIntent = new Intent(context, PomodoroWidget.class);
             startIntent.setAction(ACTION_POMO_START);
+            WidgetSecurityHelper.secureIntent(context, startIntent);
             PendingIntent startPI = PendingIntent.getBroadcast(context, 402, startIntent, immutableFlags);
             views.setOnClickPendingIntent(R.id.btn_pomo_start, startPI);
 
             // Bind Pause Button
             Intent pauseIntent = new Intent(context, PomodoroWidget.class);
             pauseIntent.setAction(ACTION_POMO_PAUSE);
+            WidgetSecurityHelper.secureIntent(context, pauseIntent);
             PendingIntent pausePI = PendingIntent.getBroadcast(context, 403, pauseIntent, immutableFlags);
             views.setOnClickPendingIntent(R.id.btn_pomo_pause, pausePI);
 
             // Bind End / Reset Button
             Intent endIntent = new Intent(context, PomodoroWidget.class);
             endIntent.setAction(ACTION_POMO_RESET);
+            WidgetSecurityHelper.secureIntent(context, endIntent);
             PendingIntent endPI = PendingIntent.getBroadcast(context, 404, endIntent, immutableFlags);
             views.setOnClickPendingIntent(R.id.btn_pomo_end, endPI);
 

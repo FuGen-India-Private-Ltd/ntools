@@ -83,12 +83,12 @@
     <TextView
         android:id="@+id/widget_note_snippet"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
-        android:maxLines="2"
         android:text="Tap to open note and write Kannada markdown..."
         android:textColor="#CBD5E1"
-        android:textSize="11.5sp" />
+        android:textSize="12sp" />
 
 </LinearLayout>
