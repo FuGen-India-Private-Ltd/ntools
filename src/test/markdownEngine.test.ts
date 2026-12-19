@@ -15,6 +15,15 @@ describe('Markdown Engine Tests', () => {
     expect(escaped).toContain('&lt;script&gt;');
   });
 
+  it('blocks nested javascript: and data: URLs in links and images', () => {
+    const md = `[bad1](javascript:javascript:alert(1)) [bad2](data:text/html,<script>alert(1)</script>) ![img](javascript:alert(1)) [ok](https://example.com)`;
+    const html = parseMarkdownToHtml(md);
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('data:text/html');
+    expect(html).toContain('#blocked');
+    expect(html).toContain('https://example.com');
+  });
+
   it('slugifies heading text correctly', () => {
     expect(slugify('Hello World!')).toBe('hello-world');
     expect(slugify('Section 1.2: Features & Architecture')).toBe('section-12-features-architecture');

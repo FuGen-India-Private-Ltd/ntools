@@ -296,8 +296,20 @@ public class MainActivity extends BridgeActivity {
             }
 
             if (route != null && !route.trim().isEmpty()) {
+                route = route.trim();
                 if (route.startsWith("#")) {
                     route = route.substring(1);
+                }
+                if (route.startsWith("/")) {
+                    route = route.substring(1);
+                }
+                String baseRoute = route.split("\\?")[0].toLowerCase(java.util.Locale.ROOT);
+                java.util.Set<String> allowedRoutes = new java.util.HashSet<>(java.util.Arrays.asList(
+                    "home", "ascii", "calc", "clock", "calendar", "tasks",
+                    "notes", "files", "voice", "settings", "encoders", "fancy", "widgets"
+                ));
+                if (!allowedRoutes.contains(baseRoute)) {
+                    return;
                 }
                 pendingRoute = route;
                 final String finalRoute = route;

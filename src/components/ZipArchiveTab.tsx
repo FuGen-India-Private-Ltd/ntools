@@ -77,12 +77,24 @@ export function ZipArchiveTab() {
     setSourceZipName(f.name);
     try {
       const zip = await JSZip.loadAsync(await f.arrayBuffer());
+      const MAX_ZIP_ENTRIES = 500;
+      const MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB safety cap
       const entries: ExtractedEntry[] = [];
+      let totalUncompressed = 0;
+
       zip.forEach((relativePath, zipEntry) => {
         if (!zipEntry.dir) {
+          if (entries.length >= MAX_ZIP_ENTRIES) {
+            throw new Error('ZIP archive exceeds 500-file safety limit.');
+          }
+          const entrySize = (zipEntry as any)._data?.uncompressedSize || 0;
+          totalUncompressed += entrySize;
+          if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
+            throw new Error('ZIP archive exceeds 100 MB uncompressed safety limit.');
+          }
           entries.push({
             name: relativePath,
-            size: (zipEntry as any)._data?.uncompressedSize || 0,
+            size: entrySize,
             entry: zipEntry,
           });
         }
@@ -91,8 +103,8 @@ export function ZipArchiveTab() {
         setErrorMsg('This ZIP archive has no files.');
       }
       setExtractedEntries(entries);
-    } catch {
-      setErrorMsg('Could not read ZIP file. It may be corrupted or encrypted.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not read ZIP file. It may be corrupted or encrypted.');
     } finally {
       setIsProcessing(false);
     }
@@ -101,7 +113,12 @@ export function ZipArchiveTab() {
   const handleDownloadEntry = async (item: ExtractedEntry) => {
     try {
       const blob = await item.entry.async('blob');
-      const baseName = item.name.split('/').pop() || item.name;
+      if (blob.size > 100 * 1024 * 1024) {
+        setErrorMsg(`"${item.name}" exceeds the 100 MB extraction safety limit.`);
+        return;
+      }
+      const rawBase = item.name.split(/[/\\]/).pop() || item.name;
+      const baseName = rawBase.replace(/\.\./g, '_');
       await saveAndDownloadFile(blob, baseName);
     } catch {
       setErrorMsg(`Failed to extract "${item.name}".`);

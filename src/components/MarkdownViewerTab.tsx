@@ -137,7 +137,6 @@ export function MarkdownViewerTab() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtmlTitle(fileName)}</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css">
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 2.5rem 1.5rem; max-width: 860px; margin: 0 auto; color: #1e293b; background: #f8fafc; }
     @media (prefers-color-scheme: dark) { body { color: #f1f5f9; background: #0f172a; } }

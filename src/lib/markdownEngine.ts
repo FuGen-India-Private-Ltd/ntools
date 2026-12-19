@@ -147,15 +147,32 @@ function parseInline(text: string): string {
   // 8. Strikethrough ~~text~~
   result = result.replace(/~~(.+?)~~/g, '<del class="line-through text-slate-400 dark:text-slate-500">$1</del>');
 
+function sanitizeMarkdownUrl(rawUrl: string): string {
+  const cleaned = rawUrl.replace(/[\u0000-\u001F\u007F\s]+/g, '').trim();
+  if (!cleaned) return '#';
+  if (cleaned.startsWith('#') || (cleaned.startsWith('/') && !cleaned.startsWith('//')) || cleaned.startsWith('./') || cleaned.startsWith('../')) {
+    return rawUrl.trim();
+  }
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx === -1) {
+    return rawUrl.trim();
+  }
+  const scheme = cleaned.slice(0, colonIdx + 1).toLowerCase();
+  if (scheme === 'http:' || scheme === 'https:' || scheme === 'mailto:' || scheme === 'tel:') {
+    return rawUrl.trim();
+  }
+  return '#blocked';
+}
+
   // 9. Images ![alt](url)
   result = result.replace(/!\[(.*?)\]\((.*?)\)/g, (_match, alt, url) => {
-    const cleanUrl = url.trim().replace(/^javascript:/i, '');
+    const cleanUrl = sanitizeMarkdownUrl(url);
     return `<div class="my-3"><img src="${cleanUrl}" alt="${alt}" class="rounded-2xl max-w-full h-auto shadow-md mx-auto border border-black/10 dark:border-white/10" loading="lazy" /><p class="text-[11px] text-center text-slate-500 dark:text-slate-400 mt-1 italic">${alt}</p></div>`;
   });
 
   // 10. Links [label](url)
   result = result.replace(/\[(.*?)\]\((.*?)\)/g, (_match, label, url) => {
-    const cleanUrl = url.trim().replace(/^javascript:/i, '');
+    const cleanUrl = sanitizeMarkdownUrl(url);
     return `<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer" class="text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 underline underline-offset-2 font-medium transition-colors">${label}</a>`;
   });
 
