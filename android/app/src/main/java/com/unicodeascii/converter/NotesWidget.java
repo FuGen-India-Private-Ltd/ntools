@@ -175,22 +175,19 @@ public class NotesWidget extends AppWidgetProvider {
 
             WidgetThemeHelper.applyTheme(context, views, R.id.widget_notes_root, new int[]{R.id.widget_note_title}, null);
 
-            // Dynamically scale text size & maxLines based on widget dimensions
+            // Dynamically scale text size based on widget dimensions; let TextView fill all available lines
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
                 android.os.Bundle options = appWidgetManager.getAppWidgetOptions(appWidgetId);
                 int minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 100);
-                int minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180);
+                int maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight);
+                int effectiveHeight = Math.max(minHeight, maxHeight);
 
-                float titleSize = minHeight >= 180 ? 17f : (minHeight >= 120 ? 15f : 13.5f);
-                float bodySize = minHeight >= 180 ? 14.5f : (minHeight >= 120 ? 13f : 11.5f);
-                int maxBodyLines = Math.max(2, (minHeight - 56) / 18);
-                if (minWidth >= 250 && minHeight >= 150) {
-                    maxBodyLines = Math.max(maxBodyLines, 8);
-                }
+                float titleSize = effectiveHeight >= 220 ? 16f : (effectiveHeight >= 140 ? 14.5f : 13.5f);
+                float bodySize = effectiveHeight >= 220 ? 13.5f : (effectiveHeight >= 140 ? 12.5f : 11.5f);
 
                 views.setTextViewTextSize(R.id.widget_note_title, android.util.TypedValue.COMPLEX_UNIT_SP, titleSize);
                 views.setTextViewTextSize(R.id.widget_note_snippet, android.util.TypedValue.COMPLEX_UNIT_SP, bodySize);
-                views.setInt(R.id.widget_note_snippet, "setMaxLines", maxBodyLines);
+                views.setInt(R.id.widget_note_snippet, "setMaxLines", 50);
             }
 
             appWidgetManager.updateAppWidget(appWidgetId, views);
