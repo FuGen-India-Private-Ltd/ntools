@@ -313,7 +313,9 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
 
   const commitModuleChange = (modId: AppModule) => {
     setLocalActiveModule(modId);
-    onSelectModule(modId);
+    requestAnimationFrame(() => {
+      onSelectModule(modId);
+    });
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -466,13 +468,13 @@ export const CircularArcNavigator = React.memo(function CircularArcNavigator({
                 willChange: 'transform, opacity',
                 transition: isDragging
                   ? 'none'
-                  : 'transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease-out',
+                  : 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease-out',
               }}
               className="absolute top-1/2 flex flex-col items-center justify-center gap-1 select-none active:scale-95 cursor-pointer touch-manipulation"
               title={label}
             >
               <div
-                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center overflow-hidden border transition-all"
+                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center overflow-hidden border transition-colors duration-150"
                 style={{
                   borderColor: isCenter ? 'rgba(255, 255, 255, 0.75)' : 'rgba(255, 255, 255, 0.15)',
                   boxShadow: isCenter

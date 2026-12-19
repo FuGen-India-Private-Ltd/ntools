@@ -9,6 +9,8 @@ import { ImageCompressorTab } from './ImageCompressorTab';
 import { PdfEditorTab } from './PdfEditorTab';
 import { PdfViewerTab } from './PdfViewerTab';
 import { MarkdownViewerTab } from './MarkdownViewerTab';
+import { PdfOrganizerTab } from './PdfOrganizerTab';
+import { ZipArchiveTab } from './ZipArchiveTab';
 import {
   Layers,
   Minimize2,
@@ -21,6 +23,8 @@ import {
   Sparkles,
   BookOpenCheck,
   FileCode,
+  LayoutGrid,
+  FolderArchive,
 } from 'lucide-react';
 
 export type FileToolType =
@@ -29,11 +33,13 @@ export type FileToolType =
   | 'pdf-merge'
   | 'pdf-compress'
   | 'pdf-split'
+  | 'pdf-organize'
   | 'pdf-edit'
   | 'pdf-convert'
   | 'excel-convert'
   | 'image-to-pdf'
-  | 'image-compress';
+  | 'image-compress'
+  | 'zip-archive';
 
 interface ToolDef {
   id: FileToolType;
@@ -147,6 +153,26 @@ const TOOLS: ToolDef[] = [
     activeClass: 'liquid-glass-accent shadow-sm text-white',
     description: 'Compress high-resolution photos and screenshots with lossless or quality slider adjustments.',
   },
+  {
+    id: 'pdf-organize',
+    label: 'Organize PDF',
+    icon: LayoutGrid,
+    category: 'core',
+    categoryLabel: 'PDF Utility',
+    colorClass: 'text-cyan-600 dark:text-cyan-400',
+    activeClass: 'liquid-glass-accent shadow-sm text-white',
+    description: 'Reorder, rotate individual pages, or remove unwanted pages from any PDF offline.',
+  },
+  {
+    id: 'zip-archive',
+    label: 'ZIP Archive',
+    icon: FolderArchive,
+    category: 'core',
+    categoryLabel: 'Archive Tool',
+    colorClass: 'text-violet-600 dark:text-violet-400',
+    activeClass: 'liquid-glass-accent shadow-sm text-white',
+    description: 'Create compressed ZIP bundles from multiple files or extract files from any ZIP offline.',
+  },
 ];
 
 export const FilesHubTab = React.memo(function FilesHubTab() {
@@ -161,11 +187,13 @@ export const FilesHubTab = React.memo(function FilesHubTab() {
         'pdf-merge',
         'pdf-compress',
         'pdf-split',
+        'pdf-organize',
         'pdf-edit',
         'pdf-convert',
         'excel-convert',
         'image-to-pdf',
         'image-compress',
+        'zip-archive',
       ];
       if (tab && validTools.includes(tab)) return tab;
     } catch {}
@@ -182,11 +210,13 @@ export const FilesHubTab = React.memo(function FilesHubTab() {
         'pdf-merge',
         'pdf-compress',
         'pdf-split',
+        'pdf-organize',
         'pdf-edit',
         'pdf-convert',
         'excel-convert',
         'image-to-pdf',
         'image-compress',
+        'zip-archive',
       ];
       if (tab && validTools.includes(tab)) {
         setActiveSubTab(tab);
@@ -240,6 +270,7 @@ export const FilesHubTab = React.memo(function FilesHubTab() {
         {activeSubTab === 'pdf-merge' && <PdfMergerTab onEditInEditor={handleEditInEditor} />}
         {activeSubTab === 'pdf-compress' && <PdfCompressorTab onEditInEditor={handleEditInEditor} />}
         {activeSubTab === 'pdf-split' && <PdfSplitterTab onEditInEditor={handleEditInEditor} />}
+        {activeSubTab === 'pdf-organize' && <PdfOrganizerTab onEditInEditor={handleEditInEditor} />}
         {activeSubTab === 'pdf-edit' && (
           <PdfEditorTab
             initialBlob={editingPdf?.blob}
@@ -251,6 +282,7 @@ export const FilesHubTab = React.memo(function FilesHubTab() {
         {activeSubTab === 'excel-convert' && <ExcelToPdfConverter onEditInEditor={handleEditInEditor} />}
         {activeSubTab === 'image-to-pdf' && <ImageToPdfConverter onEditInEditor={handleEditInEditor} />}
         {activeSubTab === 'image-compress' && <ImageCompressorTab />}
+        {activeSubTab === 'zip-archive' && <ZipArchiveTab />}
       </div>
     </div>
   );

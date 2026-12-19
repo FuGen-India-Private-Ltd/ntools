@@ -574,8 +574,8 @@ export const DashboardHome = React.memo(function DashboardHome({
         </div>
       )}
 
-      {/* Expanded Bento Grid: Comfortable, Spacious Buttons with Zero Clutter */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5">
+      {/* Compact Bento Grid: All Tools Visible on Home Screen */}
+      <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3">
         {filteredTools.map((tool) => {
           const Icon = tool.icon;
           const title = lang === 'kn' ? tool.titleKn : tool.titleEn;
@@ -600,7 +600,7 @@ export const DashboardHome = React.memo(function DashboardHome({
               onMouseUp={handleMouseUp}
               onClick={() => handleCardClick(tool.id)}
               style={{ touchAction: isReordering ? 'none' : 'pan-y' }}
-              className={`group select-none rounded-3xl p-4 sm:p-4.5 liquid-glass-card liquid-specular transition-all duration-200 transform-gpu flex flex-col justify-between min-h-[108px] sm:min-h-[120px] relative gap-3 ${
+              className={`group select-none rounded-2xl sm:rounded-3xl p-2.5 sm:p-3.5 liquid-glass-card liquid-specular transition-transform duration-150 transform-gpu flex flex-col justify-between min-h-[82px] sm:min-h-[104px] relative gap-1.5 sm:gap-2 ${
                 isReordering
                   ? isCurrentlyDragged
                     ? 'scale-105 shadow-2xl ring-2 ring-amber-400 bg-amber-500/10 z-20 cursor-grabbing'
@@ -611,9 +611,9 @@ export const DashboardHome = React.memo(function DashboardHome({
               {/* Top Row: Tool Icon + Reorder Controls or Arrow */}
               <div className="flex items-start justify-between gap-2">
                 <div
-                  className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl ${tool.iconBg} ${tool.iconColor} flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-100`}
+                  className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl ${tool.iconBg} ${tool.iconColor} flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-100`}
                 >
-                  <Icon className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.2]" />
+                  <Icon className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2]" />
                 </div>
 
                 {isReordering ? (
@@ -659,7 +659,7 @@ export const DashboardHome = React.memo(function DashboardHome({
               {/* Bottom: Tool Title & Position */}
               <div className="space-y-0.5">
                 <div className="flex items-center justify-between gap-1">
-                  <h3 className="text-sm sm:text-[14.5px] font-black text-slate-900 dark:text-slate-100 leading-snug group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors line-clamp-2">
+                  <h3 className="text-[11.5px] sm:text-sm font-black text-slate-900 dark:text-slate-100 leading-tight group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors line-clamp-2">
                     {title}
                   </h3>
                   {isReordering && (

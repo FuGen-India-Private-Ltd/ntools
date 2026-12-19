@@ -100,16 +100,25 @@ public class BootReceiver extends BroadcastReceiver {
                     String id = alarm.optString("id", "alarm_" + i);
 
                     if (!alarm.optBoolean("isEnabled", false)) {
-                        // Cancel obsolete or disabled alarm pending intent
+                        // Cancel obsolete or disabled alarm pending intent (both Broadcast and ForegroundService)
                         try {
+                            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                            int reqCode = id.hashCode() & 0x7FFFFFFF;
+
                             Intent cancelIntent = new Intent(context, AlarmReceiver.class);
                             cancelIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
                             cancelIntent.setData(Uri.parse("ntools://alarm/" + id));
                             cancelIntent.setPackage(context.getPackageName());
-                            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                            PendingIntent cancelPI = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
-                            alarmManager.cancel(cancelPI);
+                            alarmManager.cancel(PendingIntent.getBroadcast(context, reqCode, cancelIntent, flags));
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent cancelSvcIntent = new Intent(context, AlarmService.class);
+                                cancelSvcIntent.setAction(AlarmService.ACTION_START_ALARM);
+                                cancelSvcIntent.setData(Uri.parse("ntools://alarm/" + id));
+                                cancelSvcIntent.setPackage(context.getPackageName());
+                                alarmManager.cancel(PendingIntent.getForegroundService(context, reqCode, cancelSvcIntent, flags));
+                            }
                         } catch (Exception ignored) {}
                         continue;
                     }
@@ -182,23 +191,35 @@ public class BootReceiver extends BroadcastReceiver {
                         long triggerAt = targetCal.getTimeInMillis();
 
                         // 1. Set High-Priority Exact Alarm via AlarmClockInfo
-                        // Under USE_EXACT_ALARM, setAlarmClock() is directly granted and is the ONLY
-                        // API that activates Android's system status bar alarm symbol next to WiFi/battery
-                        // and guarantees Doze-bypassing wake-up.
-                        Intent alarmIntent = new Intent(context, AlarmReceiver.class);
-                        alarmIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
-                        alarmIntent.setData(Uri.parse("ntools://alarm/" + id));
-                        alarmIntent.setPackage(context.getPackageName());
-                        alarmIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-                        alarmIntent.putExtra("alarmId", id);
-                        alarmIntent.putExtra("alarmTime", time);
-                        alarmIntent.putExtra("alarmLabel", label);
-                        alarmIntent.putExtra("alarmSound", soundType);
-
+                        // On Android O+, use PendingIntent.getForegroundService directly so AlarmManager
+                        // wakes AlarmService without a BroadcastReceiver hop (immune to 24h broadcast throttling).
                         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                        int reqCode = id.hashCode() & 0x7FFFFFFF;
 
-                        PendingIntent pi = PendingIntent.getBroadcast(context, id.hashCode() & 0x7FFFFFFF, alarmIntent, flags);
+                        PendingIntent pi;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            Intent serviceIntent = new Intent(context, AlarmService.class);
+                            serviceIntent.setAction(AlarmService.ACTION_START_ALARM);
+                            serviceIntent.setData(Uri.parse("ntools://alarm/" + id));
+                            serviceIntent.setPackage(context.getPackageName());
+                            serviceIntent.putExtra("alarmId", id);
+                            serviceIntent.putExtra("alarmTime", time);
+                            serviceIntent.putExtra("alarmLabel", label);
+                            serviceIntent.putExtra("alarmSound", soundType);
+                            pi = PendingIntent.getForegroundService(context, reqCode, serviceIntent, flags);
+                        } else {
+                            Intent alarmIntent = new Intent(context, AlarmReceiver.class);
+                            alarmIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
+                            alarmIntent.setData(Uri.parse("ntools://alarm/" + id));
+                            alarmIntent.setPackage(context.getPackageName());
+                            alarmIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                            alarmIntent.putExtra("alarmId", id);
+                            alarmIntent.putExtra("alarmTime", time);
+                            alarmIntent.putExtra("alarmLabel", label);
+                            alarmIntent.putExtra("alarmSound", soundType);
+                            pi = PendingIntent.getBroadcast(context, reqCode, alarmIntent, flags);
+                        }
 
                         Intent showIntent = new Intent(context, MainActivity.class);
                         showIntent.putExtra("route", "clock");
@@ -257,14 +278,23 @@ public class BootReceiver extends BroadcastReceiver {
                     for (String oldId : prevIds) {
                         if (!oldId.isEmpty() && !currentlyScheduledIds.contains(oldId)) {
                             try {
+                                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                                int reqCode = oldId.hashCode() & 0x7FFFFFFF;
+
                                 Intent cancelIntent = new Intent(context, AlarmReceiver.class);
                                 cancelIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
                                 cancelIntent.setData(Uri.parse("ntools://alarm/" + oldId));
                                 cancelIntent.setPackage(context.getPackageName());
-                                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                                PendingIntent cancelPI = PendingIntent.getBroadcast(context, oldId.hashCode() & 0x7FFFFFFF, cancelIntent, flags);
-                                alarmManager.cancel(cancelPI);
+                                alarmManager.cancel(PendingIntent.getBroadcast(context, reqCode, cancelIntent, flags));
+
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    Intent cancelSvcIntent = new Intent(context, AlarmService.class);
+                                    cancelSvcIntent.setAction(AlarmService.ACTION_START_ALARM);
+                                    cancelSvcIntent.setData(Uri.parse("ntools://alarm/" + oldId));
+                                    cancelSvcIntent.setPackage(context.getPackageName());
+                                    alarmManager.cancel(PendingIntent.getForegroundService(context, reqCode, cancelSvcIntent, flags));
+                                }
                             } catch (Exception ignored) {}
                         }
                     }

@@ -295,7 +295,18 @@ public class AlarmService extends Service {
             e.printStackTrace();
         }
 
-        // 11. Notify Web App Bridge that alarm started
+        // 11. When triggered directly via PendingIntent.getForegroundService, handle upcoming cleanup,
+        // one-time alarm disable, and next-day recurring reschedule in background thread
+        final String triggeredId = currentAlarmId;
+        new Thread(() -> {
+            try {
+                BootReceiver.cancelUpcomingAlarmNotification(AlarmService.this);
+                AlarmReceiver.disableOneTimeAlarm(AlarmService.this, triggeredId);
+                BootReceiver.rescheduleAllClockAlarms(AlarmService.this, true);
+            } catch (Exception ignored) {}
+        }).start();
+
+        // 12. Notify Web App Bridge that alarm started
         MainActivity.dispatchJsEvent("native-alarm-started");
 
         // 12. Auto-snooze after 10 minutes of continuous ringing to prevent battery depletion
