@@ -261,6 +261,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     public static String pendingRoute = null;
+    public static String pendingExternalMdName = null;
+    public static String pendingExternalMdContent = null;
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -271,14 +273,82 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
+    private String resolveDisplayName(android.net.Uri uri) {
+        String name = null;
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            try (android.database.Cursor cursor = getContentResolver().query(
+                    uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) name = cursor.getString(idx);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String last = uri.getLastPathSegment();
+            if (last != null) {
+                int slash = last.lastIndexOf('/');
+                name = slash >= 0 ? last.substring(slash + 1) : last;
+            }
+        }
+        return (name != null && !name.trim().isEmpty()) ? name.trim() : "document.md";
+    }
+
+    private String readTextFromUri(android.net.Uri uri) {
+        final int MAX_BYTES = 5 * 1024 * 1024; // 5 MB safety limit
+        try (java.io.InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) return null;
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = is.read(chunk)) != -1) {
+                if (total + n > MAX_BYTES) {
+                    buffer.write(chunk, 0, MAX_BYTES - total);
+                    break;
+                }
+                buffer.write(chunk, 0, n);
+                total += n;
+            }
+            return buffer.toString("UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void handleIntent(Intent intent) {
         if (intent == null) return;
         try {
             String route = null;
 
-            // 1. Check intent URI data (e.g. app://unicodeascii.converter/#calendar or app://unicodeascii.converter/#notes?noteId=123)
+            // 1. Check intent URI data (content://, file://, or app://unicodeascii.converter/#...)
             android.net.Uri data = intent.getData();
             if (data != null) {
+                String scheme = data.getScheme();
+                if ("content".equalsIgnoreCase(scheme) || "file".equalsIgnoreCase(scheme)) {
+                    String mime = intent.getType();
+                    if (mime == null) {
+                        try { mime = getContentResolver().getType(data); } catch (Exception ignored) {}
+                    }
+                    String fileName = resolveDisplayName(data);
+                    String lowerName = fileName.toLowerCase(java.util.Locale.ROOT);
+                    boolean isMarkdown = lowerName.endsWith(".md") || lowerName.endsWith(".markdown")
+                        || lowerName.endsWith(".txt")
+                        || (mime != null && (mime.contains("markdown") || mime.equals("text/plain")));
+
+                    if (isMarkdown) {
+                        String text = readTextFromUri(data);
+                        if (text != null) {
+                            pendingExternalMdName = fileName;
+                            pendingExternalMdContent = text;
+                            pendingRoute = "files?tab=md-viewer";
+                            deliverRouteToWebView("files?tab=md-viewer");
+                            dispatchJsEvent("app-open-markdown");
+                            return;
+                        }
+                    }
+                }
+
                 String fragment = data.getFragment();
                 if (fragment != null && !fragment.trim().isEmpty()) {
                     route = fragment.trim();

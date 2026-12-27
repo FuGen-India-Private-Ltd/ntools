@@ -45,6 +45,7 @@ export interface AppWidgetSyncPluginInterface {
   requestNotificationPermission(): Promise<{ success: boolean }>;
   requestAudioPermission(): Promise<{ success: boolean }>;
   openAutoStartSettings(): Promise<{ success: boolean }>;
+  getPendingExternalMarkdown(): Promise<{ fileName: string; content: string }>;
   checkFullScreenIntentPermission(): Promise<{ granted: boolean }>;
   requestFullScreenIntentPermission(): Promise<{ success: boolean }>;
 }
@@ -451,6 +452,23 @@ export async function requestFullScreenIntentPermissionNative(): Promise<{ succe
     console.debug('requestFullScreenIntentPermission error:', e);
   }
   return { success: true };
+}
+
+export async function getPendingExternalMarkdownNative(): Promise<{ fileName: string; content: string } | null> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const res = await AppWidgetSync.getPendingExternalMarkdown();
+      if (res && res.content) {
+        return {
+          fileName: res.fileName || 'document.md',
+          content: res.content,
+        };
+      }
+    }
+  } catch (e) {
+    console.debug('getPendingExternalMarkdown error:', e);
+  }
+  return null;
 }
 
 

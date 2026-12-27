@@ -848,6 +848,21 @@ public class AppWidgetSyncPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void getPendingExternalMarkdown(PluginCall call) {
+        JSObject ret = new JSObject();
+        if (MainActivity.pendingExternalMdContent != null) {
+            ret.put("fileName", MainActivity.pendingExternalMdName != null ? MainActivity.pendingExternalMdName : "document.md");
+            ret.put("content", MainActivity.pendingExternalMdContent);
+            MainActivity.pendingExternalMdName = null;
+            MainActivity.pendingExternalMdContent = null;
+        } else {
+            ret.put("fileName", "");
+            ret.put("content", "");
+        }
+        call.resolve(ret);
+    }
+
     public static void updateAllWidgets(Context context) {
         try {
             if (context == null) return;

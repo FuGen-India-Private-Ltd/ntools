@@ -35,6 +35,7 @@ import {
 } from '../lib/markdownEngine';
 import { saveAndDownloadFile, showToast } from '../lib/fileDownloader';
 import { saveStoredNotes, getStoredNotes, NoteItem } from '../lib/notesStorage';
+import { getPendingExternalMarkdownNative } from '../lib/widgetSyncBridge';
 
 type ViewMode = 'reader' | 'split' | 'source';
 type ReaderTheme = 'glass' | 'night' | 'sepia';
@@ -53,6 +54,25 @@ export function MarkdownViewerTab() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Load any external .md file opened via Android "Open with nTools"
+  useEffect(() => {
+    const loadExternalMd = async () => {
+      const ext = await getPendingExternalMarkdownNative();
+      if (ext) {
+        setMarkdown(ext.content);
+        setFileName(ext.fileName);
+        setViewMode('reader');
+        showToast('Opened Markdown', `Loaded "${ext.fileName}"`, 'success');
+      }
+    };
+
+    loadExternalMd();
+    window.addEventListener('app-open-markdown', loadExternalMd);
+    return () => {
+      window.removeEventListener('app-open-markdown', loadExternalMd);
+    };
+  }, []);
 
   // Setup global code block copy listener
   useEffect(() => {
