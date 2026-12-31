@@ -117,7 +117,11 @@ public class AlarmService extends Service {
         }
 
         if (ACTION_START_ALARM.equals(action)) {
-            currentAlarmId = intent.getStringExtra("alarmId");
+            String nextId = intent.getStringExtra("alarmId");
+            if (isAlarmRinging && currentAlarmId != null && currentAlarmId.equals(nextId)) {
+                return START_STICKY;
+            }
+            currentAlarmId = nextId;
             currentAlarmLabel = intent.getStringExtra("alarmLabel");
             currentAlarmTime = intent.getStringExtra("alarmTime");
             currentAlarmSound = intent.getStringExtra("alarmSound");

@@ -118,6 +118,7 @@ public class BootReceiver extends BroadcastReceiver {
                                 cancelSvcIntent.setData(Uri.parse("ntools://alarm/" + id));
                                 cancelSvcIntent.setPackage(context.getPackageName());
                                 alarmManager.cancel(PendingIntent.getForegroundService(context, reqCode, cancelSvcIntent, flags));
+                                alarmManager.cancel(PendingIntent.getForegroundService(context, (id + "_fgs_backup").hashCode() & 0x7FFFFFFF, cancelSvcIntent, flags));
                             }
                         } catch (Exception ignored) {}
                         continue;
@@ -190,36 +191,24 @@ public class BootReceiver extends BroadcastReceiver {
 
                         long triggerAt = targetCal.getTimeInMillis();
 
-                        // 1. Set High-Priority Exact Alarm via AlarmClockInfo
-                        // On Android O+, use PendingIntent.getForegroundService directly so AlarmManager
-                        // wakes AlarmService without a BroadcastReceiver hop (immune to 24h broadcast throttling).
+                        // 1. Set High-Priority Exact Alarm via AlarmClockInfo (Primary: AlarmReceiver)
+                        //    + 2-second backup via PendingIntent.getForegroundService (AlarmService)
                         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
                         int reqCode = id.hashCode() & 0x7FFFFFFF;
+                        int backupReqCode = (id + "_fgs_backup").hashCode() & 0x7FFFFFFF;
 
-                        PendingIntent pi;
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            Intent serviceIntent = new Intent(context, AlarmService.class);
-                            serviceIntent.setAction(AlarmService.ACTION_START_ALARM);
-                            serviceIntent.setData(Uri.parse("ntools://alarm/" + id));
-                            serviceIntent.setPackage(context.getPackageName());
-                            serviceIntent.putExtra("alarmId", id);
-                            serviceIntent.putExtra("alarmTime", time);
-                            serviceIntent.putExtra("alarmLabel", label);
-                            serviceIntent.putExtra("alarmSound", soundType);
-                            pi = PendingIntent.getForegroundService(context, reqCode, serviceIntent, flags);
-                        } else {
-                            Intent alarmIntent = new Intent(context, AlarmReceiver.class);
-                            alarmIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
-                            alarmIntent.setData(Uri.parse("ntools://alarm/" + id));
-                            alarmIntent.setPackage(context.getPackageName());
-                            alarmIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-                            alarmIntent.putExtra("alarmId", id);
-                            alarmIntent.putExtra("alarmTime", time);
-                            alarmIntent.putExtra("alarmLabel", label);
-                            alarmIntent.putExtra("alarmSound", soundType);
-                            pi = PendingIntent.getBroadcast(context, reqCode, alarmIntent, flags);
-                        }
+                        Intent alarmIntent = new Intent(context, AlarmReceiver.class);
+                        alarmIntent.setAction(AlarmReceiver.ACTION_ALARM_TRIGGER);
+                        alarmIntent.setData(Uri.parse("ntools://alarm/" + id));
+                        alarmIntent.setPackage(context.getPackageName());
+                        alarmIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                        alarmIntent.putExtra("alarmId", id);
+                        alarmIntent.putExtra("alarmTime", time);
+                        alarmIntent.putExtra("alarmLabel", label);
+                        alarmIntent.putExtra("alarmSound", soundType);
+
+                        PendingIntent pi = PendingIntent.getBroadcast(context, reqCode, alarmIntent, flags);
 
                         Intent showIntent = new Intent(context, MainActivity.class);
                         showIntent.putExtra("route", "clock");
@@ -252,6 +241,22 @@ public class BootReceiver extends BroadcastReceiver {
                                     }
                                 } catch (Exception ignored) {}
                             }
+                        }
+
+                        // Backup FGS wakeup (+2s) in case OEM throttles BroadcastReceiver after 24h
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            try {
+                                Intent serviceIntent = new Intent(context, AlarmService.class);
+                                serviceIntent.setAction(AlarmService.ACTION_START_ALARM);
+                                serviceIntent.setData(Uri.parse("ntools://alarm/" + id));
+                                serviceIntent.setPackage(context.getPackageName());
+                                serviceIntent.putExtra("alarmId", id);
+                                serviceIntent.putExtra("alarmTime", time);
+                                serviceIntent.putExtra("alarmLabel", label);
+                                serviceIntent.putExtra("alarmSound", soundType);
+                                PendingIntent fgsBackupPI = PendingIntent.getForegroundService(context, backupReqCode, serviceIntent, flags);
+                                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt + 2000L, fgsBackupPI);
+                            } catch (Exception ignored) {}
                         }
 
                         currentlyScheduledIds.add(id);
@@ -294,6 +299,7 @@ public class BootReceiver extends BroadcastReceiver {
                                     cancelSvcIntent.setData(Uri.parse("ntools://alarm/" + oldId));
                                     cancelSvcIntent.setPackage(context.getPackageName());
                                     alarmManager.cancel(PendingIntent.getForegroundService(context, reqCode, cancelSvcIntent, flags));
+                                    alarmManager.cancel(PendingIntent.getForegroundService(context, (oldId + "_fgs_backup").hashCode() & 0x7FFFFFFF, cancelSvcIntent, flags));
                                 }
                             } catch (Exception ignored) {}
                         }

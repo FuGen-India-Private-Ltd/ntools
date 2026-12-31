@@ -340,6 +340,7 @@
         <!-- Foreground Service for Guaranteed Continuous Alarm Playback and Ringing -->
         <service
             android:name=".AlarmService"
+            android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback|specialUse"
             android:exported="false">
             <property
