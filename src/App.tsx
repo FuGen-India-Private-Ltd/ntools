@@ -140,7 +140,6 @@ export function App() {
 
   const [showEntrancePermissionModal, setShowEntrancePermissionModal] = useState<boolean>(false);
   const [hasOverlayPermission, setHasOverlayPermission] = useState<boolean>(true);
-  const [hasExactAlarmPermission, setHasExactAlarmPermission] = useState<boolean>(true);
   const [startupPerms, setStartupPerms] = useState<{
     exactAlarm: boolean;
     batteryExempt: boolean;
@@ -203,9 +202,19 @@ export function App() {
 
   useEffect(() => {
     const handleRouteString = (rawRoute: string) => {
+      if (isInternalNavRef.current) return;
       const parsed = parseDeepLinkRoute(rawRoute);
-      if (parsed.module) {
-        setActiveModule(parsed.module);
+      const targetModule = parsed.module;
+      if (targetModule && targetModule !== activeModuleRef.current) {
+        const currentIdx = TAB_ORDER.indexOf(activeModuleRef.current);
+        const newIdx = TAB_ORDER.indexOf(targetModule);
+        const dir = currentIdx !== -1 && newIdx !== -1 ? (newIdx > currentIdx ? 'right' : 'left') : 'fade';
+        startTransition(() => {
+          setSlideDirection(dir);
+          setActiveModule(targetModule);
+        });
+        dispatchRouteFeatureEvents(parsed);
+      } else if (targetModule) {
         dispatchRouteFeatureEvents(parsed);
       }
     };
@@ -245,7 +254,6 @@ export function App() {
       const perms = await checkAllStartupPermissionsNative();
       setStartupPerms(perms);
       setHasOverlayPermission(perms.overlay);
-      setHasExactAlarmPermission(perms.exactAlarm);
 
       const userDismissed = localStorage.getItem('entrance_permissions_v2_dismissed') === 'true';
       if (!userDismissed && !perms.allEssentialGranted) {
@@ -259,7 +267,6 @@ export function App() {
       const perms = await checkAllStartupPermissionsNative();
       setStartupPerms(perms);
       setHasOverlayPermission(perms.overlay);
-      setHasExactAlarmPermission(perms.exactAlarm);
       if (perms.allEssentialGranted) {
         setShowEntrancePermissionModal(false);
       }
@@ -281,28 +288,18 @@ export function App() {
       localStorage.setItem('kannada_theme', 'dark');
     } else {
       root.classList.remove('dark');
+      localStorage.setItem('kannada_theme', 'light');
     }
   }, [isDarkMode]);
 
-  // Deep linking listener for Android AppWidget shortcut clicks
+  // Cancel any pending navigation animation frame on unmount
   useEffect(() => {
-    const handleHashChange = () => {
-      if (isInternalNavRef.current) return;
-      const raw = window.location.hash.replace(/^#\/?/, '');
-      const route = raw.split('?')[0] as AppModule;
-      if (route && TAB_ORDER.includes(route) && route !== activeModuleRef.current) {
-        const currentIdx = TAB_ORDER.indexOf(activeModuleRef.current);
-        const newIdx = TAB_ORDER.indexOf(route);
-        const dir = currentIdx !== -1 && newIdx !== -1 ? (newIdx > currentIdx ? 'right' : 'left') : 'fade';
-        startTransition(() => {
-          setSlideDirection(dir);
-          setActiveModule(route);
-        });
+    return () => {
+      if (pendingNavRafRef.current) {
+        cancelAnimationFrame(pendingNavRafRef.current);
       }
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [startTransition]);
+  }, []);
 
   // Sync widgets on mount
   useEffect(() => {
