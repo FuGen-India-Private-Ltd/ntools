@@ -160,7 +160,7 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
             PendingIntent appPendingIntent = PendingIntent.getActivity(context, 60001, appIntent, flags);
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_alarm)
                 .setContentTitle("☀️ Today's Schedule • " + todayFormatted)
                 .setContentText(itemCount > 0 ? itemCount + " items today: " + notifText.replace("\n", " • ") : notifText)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(notifText))
@@ -277,7 +277,7 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(notifTitle)
             .setContentText(notifText)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(notifText))
@@ -304,7 +304,7 @@ public class CalendarReminderReceiver extends BroadcastReceiver {
                 flags
             );
 
-            builder.addAction(R.mipmap.ic_launcher, "OK ✓", completePI);
+            builder.addAction(R.drawable.ic_stat_alarm, "OK ✓", completePI);
         } else {
             builder.setAutoCancel(true);
         }

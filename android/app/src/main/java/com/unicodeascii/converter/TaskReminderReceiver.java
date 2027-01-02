@@ -154,7 +154,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle("⏰ Task Reminder: " + taskTitle)
             .setContentText(taskTime != null ? "Due at " + taskTime : "Scheduled task due now")
             .setStyle(new NotificationCompat.BigTextStyle().bigText(taskDesc != null && !taskDesc.isEmpty() ? taskDesc : taskTitle))
@@ -165,7 +165,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
             .setAutoCancel(true)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .setContentIntent(appPendingIntent)
-            .addAction(R.mipmap.ic_launcher, "✓ Complete", completePendingIntent);
+            .addAction(R.drawable.ic_stat_alarm, "✓ Complete", completePendingIntent);
 
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (notificationManager != null) {

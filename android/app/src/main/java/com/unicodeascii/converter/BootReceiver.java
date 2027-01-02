@@ -23,7 +23,7 @@ import org.json.JSONObject;
 public class BootReceiver extends BroadcastReceiver {
 
     public static final int UPCOMING_ALARM_NOTIF_ID = 9001;
-    public static final String UPCOMING_ALARM_CHANNEL_ID = "ntools_upcoming_alarms_v2";
+    public static final String UPCOMING_ALARM_CHANNEL_ID = "ntools_upcoming_alarms_v3";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -340,15 +340,17 @@ public class BootReceiver extends BroadcastReceiver {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 try {
                     nm.deleteNotificationChannel("ntools_upcoming_alarms");
+                    nm.deleteNotificationChannel("ntools_upcoming_alarms_v2");
                 } catch (Exception ignored) {}
 
                 NotificationChannel channel = new NotificationChannel(
                     UPCOMING_ALARM_CHANNEL_ID,
                     "Upcoming Alarms",
-                    NotificationManager.IMPORTANCE_DEFAULT
+                    NotificationManager.IMPORTANCE_HIGH
                 );
                 channel.setDescription("Shows 15-minute upcoming alarm alerts with dismiss action");
                 channel.setShowBadge(true);
+                channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
                 channel.setSound(null, null);
                 channel.enableVibration(false);
                 nm.createNotificationChannel(channel);
